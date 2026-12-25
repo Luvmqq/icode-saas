@@ -1,0 +1,301 @@
+.billing {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  --bi-radius: 16px;
+}
+.billing .bi-flow,
+.billing.bi-flow {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 18px;
+}
+.billing .bi-split,
+.billing .bi-group,
+.billing .bi-end {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+}
+.billing .bi-split {
+  justify-content: space-between;
+}
+.billing .bi-end {
+  justify-content: flex-end;
+}
+.billing .bi-split > * {
+  min-width: 0;
+}
+.billing .bi-split > div:first-child {
+  flex: 1 1 230px;
+}
+.billing .bi-split > strong,
+.billing .bi-split > button,
+.billing .bi-split > .bi-group + div {
+  flex: none;
+}
+.billing button,
+.billing a {
+  white-space: nowrap;
+}
+.billing button:disabled {
+  cursor: not-allowed;
+}
+.billing button svg,
+.billing a svg {
+  width: 17px;
+  height: 17px;
+}
+.billing .bi-select,
+.billing input.bi-search {
+  width: auto;
+  max-width: 100%;
+  flex: 0 1 auto;
+  padding: 9px 12px;
+  background: var(--paper);
+}
+.billing input.bi-search {
+  flex-basis: 246px;
+}
+.billing .bi-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(272px, 100%), 1fr));
+  gap: 14px;
+}
+.billing .bi-card,
+.billing .bi-box,
+.billing .bi-table {
+  border: 1px solid var(--line);
+  border-radius: var(--bi-radius);
+  box-shadow: var(--shadow);
+  min-width: 0;
+}
+.billing .bi-card {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.billing .bi-perks {
+  margin: auto 0 0;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.billing .bi-bar {
+  border-radius: 6px;
+  background: var(--line);
+  height: 6px;
+  overflow: hidden;
+}
+.billing .bi-bar i {
+  display: block;
+  height: 100%;
+  background: var(--good);
+}
+.billing .bi-tag {
+  background: var(--hover);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  padding: 4px 10px;
+  border-radius: 20px;
+  white-space: nowrap;
+}
+.billing .bi-figure,
+.billing .bi-price {
+  font-size: 21px;
+  letter-spacing: -0.6px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.billing .bi-figure {
+  font-size: 30px;
+}
+.billing .bi-muted,
+.billing .bi-alert,
+.billing .bi-error,
+.billing .bi-ok {
+  padding: 12px 15px;
+  border-radius: 12px;
+  font-size: 13px;
+  white-space: pre-line;
+}
+.billing .bi-dim {
+  font-size: 13px;
+  color: var(--muted);
+}
+.billing .bi-muted {
+  background: var(--side);
+  color: var(--muted);
+}
+.billing .bi-warn {
+  color: var(--warn);
+}
+.billing .bi-alert {
+  background: var(--tint);
+  color: var(--warn);
+}
+.billing .bi-error {
+  color: var(--red);
+  background: var(--tint);
+  margin-bottom: 10px;
+}
+.billing .bi-ok,
+.billing .bi-green {
+  color: var(--good);
+  background: var(--green);
+}
+.billing .bi-ok {
+  margin-bottom: 12px;
+}
+.billing .bi-box {
+  padding: 3px 18px;
+}
+.billing .bi-section {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.billing .bi-item {
+  padding: 13px 0;
+  line-height: 1.7;
+}
+.billing .bi-item + .bi-item {
+  border-top: 1px solid var(--line);
+}
+.billing .bi-margin {
+  margin-top: 7px;
+}
+.billing .bi-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.billing .bi-pair label {
+  min-width: 0;
+}
+.billing textarea {
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  font: inherit;
+  width: 100%;
+  resize: vertical;
+  color: inherit;
+  background: var(--paper);
+  padding: 10px 12px;
+}
+.billing .bi-empty {
+  border: 1px dashed var(--edge);
+  color: var(--muted);
+  text-align: center;
+  border-radius: var(--bi-radius);
+  padding: 42px 15px;
+}
+.billing .bi-table {
+  overflow: auto;
+}
+.billing .bi-table table {
+  border-collapse: collapse;
+  width: 100%;
+  min-width: 660px;
+  text-align: left;
+}
+.billing .bi-table th,
+.billing .bi-table td {
+  padding: 14px 16px;
+  white-space: nowrap;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+.billing .bi-table th {
+  text-align: left;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--side);
+}
+.billing .bi-table td:first-child {
+  white-space: normal;
+  max-width: 410px;
+  min-width: 200px;
+}
+.billing .bi-table tbody tr:hover {
+  background: var(--side);
+}
+.billing .bi-table tr:last-child td {
+  border: 0;
+}
+.billing.bill-dialog {
+  border: 1px solid var(--edge);
+  padding: 0;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 12px 80px #0002;
+  width: min(510px, 94vw);
+  max-width: 94vw;
+  max-height: 91dvh;
+  border-radius: 21px;
+  overscroll-behavior: contain;
+}
+.billing.bill-dialog.wide {
+  width: min(740px, 94vw);
+}
+.billing.bill-dialog::backdrop {
+  background: rgb(0 0 0 / 0.32);
+}
+body:has(.billing.bill-dialog[open]) {
+  overflow: hidden;
+}
+.billing .dialog-top {
+  background: var(--paper);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 17px 22px;
+  border-bottom: 1px solid var(--line);
+}
+.billing .dialog-body {
+  padding: 22px;
+}
+.billing .bi-code {
+  margin: auto;
+  padding: 20px;
+  text-align: center;
+  border: 1px solid var(--line);
+  color: #111;
+  background: white;
+  border-radius: 12px;
+}
+.billing .bi-code svg {
+  width: 184px;
+  height: 184px;
+  margin: 0 auto 12px;
+  display: block;
+}
+@media (max-width: 680px) {
+  .billing .bi-pair {
+    grid-template-columns: 1fr;
+  }
+  .billing input.bi-search {
+    flex-grow: 1;
+    flex-basis: 150px;
+  }
+  .billing .bi-select {
+    flex-grow: 1;
+  }
+  .billing .bi-table td,
+  .billing .bi-table th {
+    padding: 10px 12px;
+  }
+  .billing .bi-card,
+  .billing .dialog-body,
+  .billing .dialog-top {
+    padding: 14px;
+  }
+  .billing .bi-split > div:first-child {
+    flex-basis: 190px;
+  }
+}

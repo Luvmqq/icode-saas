@@ -1,3 +1,4 @@
+import { visible, prefix, start } from './menu'
 import { createApp } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import { api, me, type User } from './api'
@@ -5,27 +6,32 @@ import App from './App.vue'
 import Login from './Login.vue'
 import Workspace from './Workspace.vue'
 import './style.css'
+import './commercial.css'
 const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/login', component: Login },
-    { path: '/platform/:page(tenants|plans)', component: Workspace },
-    { path: '/app/:page(products|members|subscription)', component: Workspace },
+    { path: '/:side(platform|app)/:page', component: Workspace },
+    { path: '/:mode(s|i)/:token', component: () => import('./Scan.vue'), meta: { public: true } },
+    { path: '/activate', component: () => import('./Activation.vue'), meta: { public: true } },
+    { path: '/check', component: () => import('./Scan.vue'), meta: { public: true } },
     { path: '/:any(.*)*', redirect: '/login' },
   ],
 })
 router.beforeEach(async (to) => {
-  if (!me.value) {
+  if (to.meta.public) return true
+  if (!me.value || to.path !== '/login') {
     try {
       me.value = await api<User>('/auth/me')
     } catch {
+      me.value = undefined
       if (to.path !== '/login') return '/login'
       return
     }
   }
-  if (me.value.role === 'PLATFORM') return to.path.startsWith('/platform/') ? true : '/platform/tenants'
-  if (to.path === '/app/products' || (me.value.role === 'ADMIN' && to.path.startsWith('/app/'))) return true
-  return '/app/products'
+  const user = me.value
+  if (to.path.startsWith(prefix(user)) && visible().some((e) => e.key === to.params.page)) return true
+  return start(user)
 })
 document.documentElement.classList.toggle('dark', localStorage.getItem('theme') === 'dark')
 createApp(App).use(router).mount('#app')

@@ -6,3 +6,9 @@
 !frontend/vite.config.ts
 !deploy/
 !deploy/nginx.conf
+
+frontend/node_modules
+frontend/dist
+frontend/.env*
+deploy/tls
+deploy/.env*

@@ -1,6 +1,18 @@
 import { ref } from 'vue'
 export type Role = 'PLATFORM' | 'ADMIN' | 'EDITOR' | 'VIEWER'
+export function can(permission: string) {
+  return !!me.value?.permissions?.includes(permission)
+}
 export interface User {
+  id: number
+  tenantId: number
+  permissions: string[]
+  kind: string
+  department: string
+  job: string
+  duty: string
+  owner: boolean
+  menus: Record<string, { name: string; hidden: boolean }>
   name: string
   username: string
   tenant: string
@@ -68,6 +80,12 @@ export async function api<T = Row>(path: string, method = 'GET', body?: Row | UR
       Error(data?.message || (response.status === 400 ? '输入格式不正确' : '操作失败，请重试')),
       { field: data?.field },
     )
+  }
+  if (method !== 'GET' && me.value && path.startsWith('/v2/billing/')) {
+    const before = me.value
+    const current = await api<User>('/auth/me').catch(() => undefined)
+    if (current && current.id === before.id && current.tenantId === before.tenantId)
+      Object.assign(before, current)
   }
   return data
 }

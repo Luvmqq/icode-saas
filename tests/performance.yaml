@@ -1,0 +1,17 @@
+services:
+  db:
+    command: --innodb-buffer-pool-size=96M --max-connections=40 --performance-schema=OFF
+    cpus: 1.5
+    mem_limit: 480m
+  api:
+    cpus: 1.0
+    mem_limit: 480m
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xmx228m -Xss512k -XX:ActiveProcessorCount=2"
+      DB_POOL: "8"
+    ports: ["127.0.0.1:18296:8080"]
+  worker:
+    cpus: 1.0
+    mem_limit: 384m
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xmx192m -Xss512k -XX:ActiveProcessorCount=2"

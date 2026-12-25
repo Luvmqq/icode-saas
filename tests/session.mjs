@@ -14,7 +14,10 @@ async function call(path, expected, body) {
   const headers = { Cookie: cookie }
   if (body) headers['X-CSRF-TOKEN'] = token
   const res = await fetch(origin + '/api/auth/' + path, {
-    method: body ? 'POST' : 'GET', headers, body, redirect: 'manual',
+    method: body ? 'POST' : 'GET',
+    headers,
+    body,
+    redirect: 'manual',
   })
   assert.equal(res.status, expected, path)
   const set = res.headers.get('set-cookie')
@@ -28,15 +31,20 @@ async function call(path, expected, body) {
 token = (await call('csrf', 200)).token
 const initial = cookie
 assert.ok(initial)
-await call('login', 204, new URLSearchParams({
-  username: 'viewer', password: process.env.DEMO_PASSWORD || 'iCode2026!',
-}))
+await call(
+  'login',
+  204,
+  new URLSearchParams({
+    username: 'viewer',
+    password: process.env.DEMO_PASSWORD || 'iCode2026!',
+  }),
+)
 assert.ok(cookie && cookie !== initial, 'session id should rotate at login')
 console.log('PASS HttpOnly, SameSite and session rotation')
 token = (await call('csrf', 200)).token
 const identity = await call('me', 200)
 assert.equal(identity.role, 'VIEWER')
-assert.ok(!Object.keys(identity).some(key => /password|hash|secret/i.test(key)))
+assert.ok(!Object.keys(identity).some((key) => /password|hash|secret/i.test(key)))
 await call('logout', 204, new URLSearchParams())
 await call('me', 401)
 console.log('PASS identity response and logout invalidation')

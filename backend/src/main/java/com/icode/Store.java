@@ -25,5 +25,8 @@ class Store {
 
     void lockTenant(long id) {
         one("SELECT id FROM tenant WHERE id=? FOR UPDATE", id);
+        // A concurrent authorization update may have committed while waiting for this lock.
+        var request = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        if (request != null) request.removeAttribute("pi.gate", 0);
     }
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { start } from './menu'
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, roles, me, type User } from './api'
@@ -17,6 +18,16 @@ const demos = [
   ['editor', 'EDITOR', '松屿'],
   ['viewer', 'VIEWER', '松屿'],
   ['admin_b', 'ADMIN', '云川'],
+  ['owner', '平台所有者', 'PI'],
+  ['support', '支持专员', 'PI'],
+  ['printer', '印刷专员', '松屿'],
+  ['sales', '销售专员', 'PI'],
+  ['finance', '财务专员', 'PI'],
+  ['keeper', '仓管甲', '远川'],
+  ['keeper_b', '仓管乙', '远川'],
+  ['dealer', '经销商', '远川'],
+  ['shop1', '门店', '湖滨一店'],
+  ['shop2', '门店', '云栖二店'],
 ]
 function fill(name: string) {
   user.value = name
@@ -30,7 +41,7 @@ async function login() {
   try {
     await api('/auth/login', 'POST', new URLSearchParams({ username: user.value, password: password.value }))
     me.value = await api<User>('/auth/me')
-    await router.replace(me.value.role === 'PLATFORM' ? '/platform/tenants' : '/app/products')
+    await router.replace(start(me.value))
   } catch (e) {
     error.value = (e as Error).message
   } finally {
@@ -77,11 +88,11 @@ async function login() {
             @click="fill(name)"
             :class="{ picked: user === name }"
           >
-            {{ company }} · {{ roles[role] }}
+            {{ company }} · {{ roles[role] || role }}
           </button>
         </div>
       </details>
     </form>
-    <footer>Product Ident</footer>
+    <footer><RouterLink to="/check">查询产品编号</RouterLink></footer>
   </div>
 </template>

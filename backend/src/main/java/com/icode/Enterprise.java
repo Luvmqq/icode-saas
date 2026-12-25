@@ -12,6 +12,9 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api")
 public class Enterprise {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    Gate gate;
+
     private final Store store;
     private final Auth auth;
     private final Quotas quotas;
@@ -80,13 +83,14 @@ public class Enterprise {
         var old = store.one("SELECT role,active FROM app_user WHERE tenant_id=? AND id=?", tenant, id);
         String role = (String) old.get("role");
         boolean active = Boolean.TRUE.equals(old.get("active"));
-        if (
-            active && role.equals("ADMIN") && (!input.active || !input.role.equals("ADMIN"))
-        ) quotas.protectAdmin(tenant);
+        if (active && role.equals("ADMIN") && (!input.active || !input.role.equals("ADMIN"))) quotas.protectAdmin(
+            tenant
+        );
         if (input.active && (!active || !Quotas.seat(role).equals(Quotas.seat(input.role)))) quotas.check(
             tenant,
             Quotas.seat(input.role)
         );
+        if (!input.role.equals(role)) db.update("DELETE FROM user_role WHERE user_id=?", id);
         db.update(
             "UPDATE app_user SET role=?,active=? WHERE id=? AND tenant_id=?",
             input.role,
@@ -97,7 +101,7 @@ public class Enterprise {
     }
 
     private long reader() {
-        return auth.require("ADMIN", "EDITOR", "VIEWER").tenantId;
+        return gate.require("product.read").tenantId;
     }
 
     private Map<String, Object> product(long tenant, long id) {
@@ -124,7 +128,8 @@ public class Enterprise {
     @PostMapping("/products")
     @Transactional
     public Map<String, Long> addProduct(@Valid @RequestBody Item item) {
-        long tenant = locked("ADMIN", "EDITOR");
+        long tenant = locked("ADMIN", "EDITOR", "VIEWER");
+        gate.require("product.write");
         return Map.of(
             "id",
             store.insert(
@@ -150,17 +155,13 @@ public class Enterprise {
     @PostMapping("/products/{id}/codes")
     @Transactional
     public Map<String, Object> issue(@PathVariable long id) {
-        long tenant = locked("ADMIN", "EDITOR");
+        long tenant = locked("ADMIN", "EDITOR", "VIEWER");
+        gate.require("product.write");
         product(tenant, id);
         quotas.check(tenant, Quotas.QR);
         String token =
             "PI-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16).toUpperCase(Locale.ROOT);
-        long code = store.insert(
-            "INSERT INTO qr_code(tenant_id,product_id,token) VALUES(?,?,?)",
-            tenant,
-            id,
-            token
-        );
+        long code = store.insert("INSERT INTO qr_code(tenant_id,product_id,token) VALUES(?,?,?)", tenant, id, token);
         return Map.of("id", code, "token", token);
     }
 

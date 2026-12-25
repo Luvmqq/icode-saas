@@ -9,6 +9,13 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 @Component
+@org.springframework.context.annotation.Profile("!worker")
+@org.springframework.core.annotation.Order(10)
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+    name = "demo.enabled",
+    havingValue = "true",
+    matchIfMissing = true
+)
 public class DemoData implements ApplicationRunner {
 
     private final Store store;
@@ -59,7 +66,9 @@ public class DemoData implements ApplicationRunner {
 
     private String initialPassword(String user) {
         // Cloud deployments provide distinct per-account values for first initialization.
-        return System.getenv().getOrDefault("INITIAL_" + user.toUpperCase(Locale.ROOT), password);
+        String value = System.getenv().getOrDefault("INITIAL_" + user.toUpperCase(Locale.ROOT), password);
+        if (value.length() < 8) throw new IllegalStateException("Set initial credentials for " + user);
+        return value;
     }
 
     long company(String name, String code, String contact, String user, long plan) {

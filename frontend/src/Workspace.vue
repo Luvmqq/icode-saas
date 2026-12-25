@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, nextTick, watch } from 'vue'
+import { groups, visible, prefix, kinds, duties } from './menu'
+import { can } from './api'
+import { defineAsyncComponent, computed, onMounted, ref, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { QrcodeSvg } from 'qrcode.vue'
 import {
@@ -32,14 +34,17 @@ import {
   Building,
 } from '@lucide/vue'
 import { api, me, roles, labels, notify, type Subscription, type Row, type User } from './api'
+import Activation from './Activation.vue'
+import Transfer from './Transfer.vue'
 import Logo from './Logo.vue'
 import QuotaView from './QuotaView.vue'
 
+const origin = location.origin
 const router = useRouter(),
   route = useRoute()
 const user = me.value!
 const admin = user.role === 'ADMIN',
-  readOnly = user.role === 'VIEWER',
+  readOnly = user.kind === 'MAKER' && !can('product.write'),
   platform = user.role === 'PLATFORM'
 const pages: Row = {
   tenants: ['企业管理', Building2, '开通企业', '管理企业资料、服务状态和订阅套餐。'],
@@ -49,8 +54,66 @@ const pages: Row = {
   subscription: ['订阅与用量', ChartNoAxesColumn, '', '查看当前套餐与各项资源的使用情况。'],
 }
 const page = String(route.params.page)
-const [title, icon, createLabel, description] = pages[page]
-const nav = platform ? ['tenants', 'plans'] : admin ? ['products', 'members', 'subscription'] : ['products']
+const all = computed(() => (me.value ? visible() : [])),
+  entry = all.value.find((e) => e.key === page)!
+const title = entry.title,
+  [, icon, createLabel, description] = pages[page] || [title, null, '', entry.desc]
+const finder = ref(''),
+  base = prefix(user)
+const nav = computed(() =>
+  Object.keys(groups)
+    .map((name) => ({
+      name,
+      links: all.value.filter((e) => e.group === name && (name + e.title).includes(finder.value.trim())),
+    }))
+    .filter((g) => g.links.length),
+)
+const component = pages[page]
+  ? null
+  : defineAsyncComponent(() =>
+      page.startsWith('billing-')
+        ? import('./Billing.vue')
+        : page.startsWith('print-')
+          ? import('./Printing.vue')
+          : page === 'stocktake'
+            ? import('./Stocktake.vue')
+            : entry.permission === 'flow.read'
+              ? import('./Flow.vue')
+              : page === 'operations'
+                ? import('./Operations.vue')
+                : page === 'studio'
+                  ? import('./Studio.vue')
+                  : ['promotion', 'redeem'].includes(page)
+                    ? import('./Campaign.vue')
+                    : ['reports', 'dashboard'].includes(page)
+                      ? import('./Reports.vue')
+                      : import('./Portal.vue'),
+    )
+const invite = ref<Row>()
+async function renew() {
+  if (busy.value) return
+  busy.value = true
+  try {
+    const data = await api('/v2/activation/tenants/' + selected.value.id + '/renew', 'POST')
+    busy.value = false
+    close()
+    invite.value = data
+  } catch (e) {
+    warning.value = (e as Error).message
+  } finally {
+    busy.value = false
+  }
+}
+const refresh = ref(0)
+const isOpen = (name: string) =>
+  !!finder.value ||
+  name === entry.group ||
+  (localStorage.getItem('nav.' + name) ??
+    (['订阅中心', '企业管理', '商业管理', '产品中心'].includes(name) ? 'yes' : 'no')) === 'yes'
+function toggle(name: string, event: Event) {
+  if (!finder.value)
+    localStorage.setItem('nav.' + name, (event.target as HTMLDetailsElement).open ? 'yes' : 'no')
+}
 const side = ref(false),
   collapsed = ref(false),
   dark = ref(document.documentElement.classList.contains('dark'))
@@ -79,7 +142,9 @@ const selected = ref<Row>({}),
   mode = ref(''),
   dialog = ref<HTMLDialogElement>()
 const path = platform ? '/platform/' + page : '/' + page
-const editable = computed(() => !readOnly && page !== 'subscription')
+const editable = computed(
+  () => !!pages[page] && (page !== 'products' || !readOnly) && page !== 'subscription',
+)
 const list = computed(() =>
   items.value.filter(
     (i) =>
@@ -147,6 +212,10 @@ async function logout() {
   }
 }
 async function load() {
+  if (component) {
+    refresh.value++
+    return
+  }
   error.value = ''
   loading.value = true
   try {
@@ -162,6 +231,7 @@ async function load() {
 onMounted(() => {
   document.title = title + ' · iCode'
   load()
+  document.querySelector('nav a.router-link-active')?.scrollIntoView({ block: 'nearest' })
 })
 let closePending = false
 function close() {
@@ -182,6 +252,7 @@ async function open(kind: string, item: Row = {}) {
   if (busy.value) return
   selected.value = item
   form.value = {
+    kind: 'MAKER',
     active: true,
     qr: 100,
     admins: 1,
@@ -236,10 +307,26 @@ async function save() {
       const result = await api(path + '/' + id, 'DELETE')
       message = result.retired ? '套餐已停售' : '套餐已删除'
     } else if (page === 'tenants') {
-      const company = { name: f.name, code: f.code, contact: f.contact, email: f.email, active: f.active }
+      const company = {
+        kind: f.kind,
+        name: f.name,
+        code: f.code,
+        contact: f.contact,
+        email: f.email,
+        active: f.active,
+      }
       if (create) {
-        await api(path, 'POST', { company, planId: f.planId, username: f.username, password: f.password })
-        message = '企业已开通'
+        if (f.invite) {
+          invite.value = await api('/v2/activation/tenants', 'POST', {
+            company,
+            planId: f.planId,
+            username: f.username,
+          })
+          message = '已创建待激活企业'
+        } else {
+          await api(path, 'POST', { company, planId: f.planId, username: f.username, password: f.password })
+          message = '企业已开通'
+        }
       } else await api(path + '/' + id, 'PATCH', company)
     } else if (page === 'plans') {
       const { name, active, qr, admins, employees } = f
@@ -296,11 +383,7 @@ async function save() {
     <div v-if="side" class="shade" @click="side = false"></div>
     <aside>
       <div class="line brand">
-        <Logo /><button
-          class="icon"
-          aria-label="收起侧栏"
-          @click="setSidebar(false)"
-        >
+        <Logo /><button class="icon" aria-label="收起侧栏" @click="setSidebar(false)">
           <PanelLeft />
         </button>
       </div>
@@ -308,16 +391,24 @@ async function save() {
         <span class="tile"><Building /></span>
         <div>
           <b>{{ user.tenant }}</b
-          ><small>{{ platform ? '平台空间' : '企业空间' }}</small>
+          ><small>{{ kinds[user.kind] }}工作空间</small>
         </div>
       </div>
-      <nav>
-        <small>{{ platform ? '平台运营' : '工作空间' }}</small>
-        <RouterLink v-for="key in nav" :key="key" :to="(platform ? '/platform/' : '/app/') + key"
-          ><component :is="pages[key][1]" />{{ pages[key][0] }}</RouterLink
-        >
+      <div class="menu-search">
+        <Search /><input v-model="finder" placeholder="搜索菜单" type="search" aria-label="搜索菜单" />
+      </div>
+      <nav class="tree">
+        <template v-for="g in nav" :key="g.name">
+          <RouterLink v-if="g.name === '工作台'" :to="base + 'home'"
+            ><component :is="groups[g.name]" />{{ g.links[0].title }}</RouterLink
+          >
+          <details v-else :open="isOpen(g.name)" @toggle="toggle(g.name, $event)">
+            <summary><component :is="groups[g.name]" />{{ g.name }}<ChevronDown /></summary>
+            <RouterLink v-for="e in g.links" :key="e.key" :to="base + e.key">{{ e.title }}</RouterLink>
+          </details>
+        </template>
+        <small v-if="!nav.length">没有匹配的菜单</small>
       </nav>
-      <div class="spacer"></div>
       <button class="theme" @click="theme">
         <component :is="dark ? Sun : Moon" />{{ dark ? '浅色外观' : '深色外观' }}
       </button>
@@ -325,22 +416,21 @@ async function save() {
         <span class="avatar">{{ user.name[0] }}</span>
         <div>
           <b>{{ user.name }}</b
-          ><small>{{ roles[user.role] }}</small>
+          ><small>{{
+            user.owner ? '平台所有者' : platform ? duties[user.duty] : user.job || roles[user.role]
+          }}</small>
         </div>
         <button class="icon" title="退出登录" aria-label="退出登录" @click="logout"><LogOut /></button>
       </div>
     </aside>
     <main>
       <header>
-        <button
-          class="icon toggle"
-          @click="setSidebar(true)"
-          aria-label="展开侧栏"
-        >
+        <button class="icon toggle" @click="setSidebar(true)" aria-label="展开侧栏">
           <Menu />
         </button>
         <span>{{ user.tenant }}</span
-        ><ChevronRight />{{ title }}
+        ><ChevronRight /><span class="crumb" v-if="entry.group !== title">{{ entry.group }}　/</span
+        >{{ title }}
         <button class="icon" aria-label="刷新数据" title="刷新数据" @click="load" :disabled="loading">
           <RefreshCw />
         </button>
@@ -350,130 +440,149 @@ async function save() {
           <h1>{{ title }}</h1>
           <button v-if="editable" class="primary" @click="open('new')"><Plus />{{ createLabel }}</button>
         </div>
-        <p class="sub">{{ description }}</p>
-        <div v-if="error" class="error" role="alert">{{ error }} <button @click="load">重试</button></div>
-        <template v-else-if="page === 'subscription'">
-          <QuotaView v-if="sub" :sub="sub" />
-          <p v-else>正在加载订阅…</p>
-        </template>
+        <p v-if="description" class="sub">{{ description }}</p>
+        <div v-if="component" class="module"><component :is="component" :page="page" :key="refresh" /></div>
         <template v-else>
-          <div class="tools">
-            <div class="search">
-              <Search /><input
-                v-model="query"
-                :placeholder="
-                  '搜索' +
-                  (
-                    {
-                      members: '姓名或账号',
-                      products: '产品或编号',
-                      tenants: '企业或编号',
-                      plans: '套餐名称',
-                    } as Row
-                  )[page]
-                "
-                aria-label="搜索"
-              /><button v-if="query" class="icon" aria-label="清空" @click="query = ''"><X /></button>
-            </div>
-            <label v-if="page === 'tenants' || page === 'members' || page === 'plans'" class="filter">
-              <SlidersHorizontal /><select v-model="status" aria-label="筛选状态">
-                <option value="">全部状态</option>
-                <option value="1">{{ page === 'plans' ? '在售' : '启用' }}</option>
-                <option value="0">{{ page === 'plans' ? '停售' : '停用' }}</option></select
-              ><ChevronDown />
-            </label>
-            <RouterLink v-if="admin && sub" class="usage" to="/app/subscription">
-              <template v-if="page === 'products'"
-                >二维码 {{ quota('QR_CODE')?.used }} / {{ quota('QR_CODE')?.cap }}</template
-              >
-              <template v-else
-                >普通席位 {{ quota('EMPLOYEE_SEAT')?.used }} / {{ quota('EMPLOYEE_SEAT')?.cap }}</template
-              >
-              <ArrowUpRight />
-            </RouterLink>
+          <Transfer v-if="page === 'members' && admin" />
+          <div class="quick" v-if="page === 'products' && can('print.read')">
+            <RouterLink to="/app/print-batches">生产批次 <ArrowUpRight /></RouterLink
+            ><RouterLink to="/app/print-jobs">批量制码与打印 <ArrowUpRight /></RouterLink>
           </div>
-          <div class="data" :class="page">
-            <div class="tr th">
-              <span v-for="c in cols[page]" :key="c">{{ c }}</span
-              ><span>操作</span>
-            </div>
-            <div class="empty" v-if="!list.length">
-              <component :is="icon" />{{
-                loading ? '正在加载…' : query || status ? '没有匹配的结果' : '暂无数据'
-              }}
-            </div>
-            <div v-for="i in list" :key="i.id" class="tr">
-              <div class="identity">
-                <span
-                  v-if="page === 'tenants' || page === 'members'"
-                  class="initial"
-                  :class="'t' + (i.id % 4)"
-                  >{{ i.name[0] }}</span
-                >
-                <span v-else class="tile"><component :is="page === 'plans' ? Layers3 : Box" /></span>
-                <div>
-                  <b>{{ i.name }}</b
-                  ><small v-if="i.code || i.username">{{ i.code || i.username }}</small>
-                </div>
+          <div v-if="error" class="error" role="alert">{{ error }} <button @click="load">重试</button></div>
+          <template v-else-if="page === 'subscription'">
+            <QuotaView v-if="sub" :sub="sub" />
+            <p v-else>正在加载订阅…</p>
+          </template>
+          <template v-else>
+            <div class="tools">
+              <div class="search">
+                <Search /><input
+                  v-model="query"
+                  :placeholder="
+                    '搜索' +
+                    (
+                      {
+                        members: '姓名或账号',
+                        products: '产品或编号',
+                        tenants: '企业或编号',
+                        plans: '套餐名称',
+                      } as Row
+                    )[page]
+                  "
+                  aria-label="搜索"
+                /><button v-if="query" class="icon" aria-label="清空" @click="query = ''"><X /></button>
               </div>
-              <template v-if="page === 'tenants'">
-                <span data-label="当前套餐">{{ i.planName }}</span>
-                <div data-label="二维码用量" class="meter">
-                  <span>{{ i.qrUsed }} / {{ i.qrCap }}</span>
-                  <div class="track">
-                    <i
-                      :class="{ over: i.qrUsed > i.qrCap }"
-                      :style="{ width: Math.min(100, (100 * i.qrUsed) / (i.qrCap || 1)) + '%' }"
-                    ></i>
+              <label v-if="page === 'tenants' || page === 'members' || page === 'plans'" class="filter">
+                <SlidersHorizontal /><select v-model="status" aria-label="筛选状态">
+                  <option value="">全部状态</option>
+                  <option value="1">{{ page === 'plans' ? '在售' : '启用' }}</option>
+                  <option value="0">{{ page === 'plans' ? '停售' : '停用' }}</option></select
+                ><ChevronDown />
+              </label>
+              <RouterLink v-if="admin && sub" class="usage" to="/app/subscription">
+                <template v-if="page === 'products'"
+                  >二维码 {{ quota('QR_CODE')?.used }} / {{ quota('QR_CODE')?.cap }}</template
+                >
+                <template v-else
+                  >普通席位 {{ quota('EMPLOYEE_SEAT')?.used }} / {{ quota('EMPLOYEE_SEAT')?.cap }}</template
+                >
+                <ArrowUpRight />
+              </RouterLink>
+            </div>
+            <div class="data" :class="page">
+              <div class="tr th">
+                <span v-for="c in cols[page]" :key="c">{{ c }}</span
+                ><span>操作</span>
+              </div>
+              <div class="empty" v-if="!list.length">
+                <component :is="icon" />{{
+                  loading ? '正在加载…' : query || status ? '没有匹配的结果' : '暂无数据'
+                }}
+              </div>
+              <div v-for="i in list" :key="i.id" class="tr">
+                <div class="identity">
+                  <span
+                    v-if="page === 'tenants' || page === 'members'"
+                    class="initial"
+                    :class="'t' + (i.id % 4)"
+                    >{{ i.name[0] }}</span
+                  >
+                  <span v-else class="tile"><component :is="page === 'plans' ? Layers3 : Box" /></span>
+                  <div>
+                    <b>{{ i.name }}</b
+                    ><small v-if="i.code || i.username"
+                      >{{ i.kind ? kinds[i.kind] + ' · ' : '' }}{{ i.code || i.username }}</small
+                    >
                   </div>
                 </div>
-              </template>
-              <template v-if="page === 'plans'">
-                <span data-label="二维码">{{ i.qr }}</span
-                ><span data-label="管理员">{{ i.admins }}</span>
-                <span data-label="普通员工">{{ i.employees }}</span
-                ><span data-label="订阅企业">{{ i.subscribers }}</span>
-              </template>
-              <span v-if="page === 'members'" data-label="角色">{{ roles[i.role] }}</span>
-              <template v-if="page === 'products'">
-                <span data-label="产品编号" class="mono">{{ i.sku }}</span>
-                <span data-label="有效二维码"><ScanQrCode :size="15" /> {{ i.codes }}</span>
-                <span data-label="创建日期" class="muted">{{ date(i.createdAt) }}</span>
-              </template>
-              <span v-else class="tag" :class="{ ok: i.active }">{{
-                page === 'plans' ? (i.active ? '在售' : '停售') : i.active ? '启用' : '停用'
-              }}</span>
-              <div class="actions">
-                <template v-if="page === 'plans'">
-                  <button class="icon" title="编辑套餐" aria-label="编辑套餐" @click="open('edit', i)">
-                    <Pencil />
-                  </button>
-                  <button
-                    v-if="!i.used || i.active"
-                    class="icon"
-                    :title="i.used ? '停售' : '删除'"
-                    :aria-label="i.used ? '停售' : '删除'"
-                    @click="open('retire', i)"
-                  >
-                    <component :is="i.used ? Archive : Trash2" />
-                  </button>
+                <template v-if="page === 'tenants'">
+                  <span data-label="当前套餐">{{ i.planName }}</span>
+                  <div data-label="二维码用量" class="meter">
+                    <span>{{ i.qrUsed }} / {{ i.qrCap }}</span>
+                    <div class="track">
+                      <i
+                        :class="{ over: i.qrUsed > i.qrCap }"
+                        :style="{ width: Math.min(100, (100 * i.qrUsed) / (i.qrCap || 1)) + '%' }"
+                      ></i>
+                    </div>
+                  </div>
                 </template>
-                <button
-                  v-else
-                  class="link"
-                  @click="open(page === 'products' ? 'codes' : page === 'tenants' ? 'info' : 'access', i)"
-                >
-                  {{ page === 'products' ? '查看二维码' : page === 'tenants' ? '管理' : '权限设置'
-                  }}<ChevronRight />
-                </button>
+                <template v-if="page === 'plans'">
+                  <span data-label="二维码">{{ i.qr }}</span
+                  ><span data-label="管理员">{{ i.admins }}</span>
+                  <span data-label="普通员工">{{ i.employees }}</span
+                  ><span data-label="订阅企业">{{ i.subscribers }}</span>
+                </template>
+                <span v-if="page === 'members'" data-label="角色">{{ roles[i.role] }}</span>
+                <template v-if="page === 'products'">
+                  <span data-label="产品编号" class="mono">{{ i.sku }}</span>
+                  <span data-label="有效二维码"><ScanQrCode :size="15" /> {{ i.codes }}</span>
+                  <span data-label="创建日期" class="muted">{{ date(i.createdAt) }}</span>
+                </template>
+                <span v-else class="tag" :class="{ ok: i.active }">{{
+                  page === 'plans'
+                    ? i.active
+                      ? '在售'
+                      : '停售'
+                    : i.pending_activation
+                      ? '待激活'
+                      : i.active
+                        ? '启用'
+                        : '停用'
+                }}</span>
+                <div class="actions">
+                  <template v-if="page === 'plans'">
+                    <button class="icon" title="编辑套餐" aria-label="编辑套餐" @click="open('edit', i)">
+                      <Pencil />
+                    </button>
+                    <button
+                      v-if="!i.used || i.active"
+                      class="icon"
+                      :title="i.used ? '停售' : '删除'"
+                      :aria-label="i.used ? '停售' : '删除'"
+                      @click="open('retire', i)"
+                    >
+                      <component :is="i.used ? Archive : Trash2" />
+                    </button>
+                  </template>
+                  <button
+                    v-else
+                    class="link"
+                    @click="open(page === 'products' ? 'codes' : page === 'tenants' ? 'info' : 'access', i)"
+                  >
+                    {{ page === 'products' ? '查看二维码' : page === 'tenants' ? '管理' : '权限设置'
+                    }}<ChevronRight />
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-          <div class="foot">共 {{ list.length }} 条记录</div>
+            <div class="foot">共 {{ list.length }} 条记录</div>
+          </template>
         </template>
       </section>
     </main>
 
+    <Activation v-if="invite" :invite="invite" @close="invite = undefined" />
     <dialog ref="dialog" @cancel.prevent="close" @click.self="close" aria-labelledby="sheet-title">
       <form @submit.prevent="save" v-if="mode">
         <div class="line sheet-head">
@@ -489,6 +598,15 @@ async function save() {
               </button>
             </div>
             <p>{{ selected.code }} · {{ selected.active ? '服务已启用' : '服务已停用' }}</p>
+            <button
+              v-if="selected.pending_activation"
+              type="button"
+              class="outline"
+              @click="renew"
+              :disabled="busy"
+            >
+              重新生成激活链接
+            </button>
             <p>{{ selected.contact }}　{{ selected.email }}</p>
             <QuotaView v-if="current" :sub="current" />
           </template>
@@ -533,7 +651,7 @@ async function save() {
           </template>
           <template v-else-if="mode === 'codes'">
             <h3>{{ selected.name }}</h3>
-            <p>{{ selected.sku }} · 模拟二维码</p>
+            <p>{{ selected.sku }} · 基础编号</p>
             <p v-if="sub">企业用量 {{ quota('QR_CODE')?.used }} / {{ quota('QR_CODE')?.cap }}</p>
             <div class="empty" v-if="!codes.length && !busy"><ScanQrCode />暂无二维码</div>
             <details v-for="c in codes" :key="c.id" class="code-preview">
@@ -545,14 +663,14 @@ async function save() {
               </summary>
               <div v-if="c.active" class="qr-print">
                 <QrcodeSvg
-                  :value="c.token"
+                  :value="origin + '/s/' + c.token"
                   :margin="4"
                   :size="168"
                   level="M"
                   role="img"
                   :aria-label="'二维码 ' + c.token"
                 />
-                <p>扫码可读取模拟编号，无外部跳转。</p>
+                <p>扫码查看产品资料。批量标签与营销请使用印刷工单。</p>
               </div>
               <p v-else>该码已作废，不占用额度。</p>
               <button type="button" class="link danger" v-if="admin && c.active" @click="confirmVoid(c)">
@@ -593,6 +711,17 @@ async function save() {
               <p>已订阅企业将保留原有额度。管理员至少 1 席。</p>
             </template>
             <template v-if="page === 'tenants' && mode === 'new'">
+              <div class="kind-choice">
+                <button
+                  type="button"
+                  :class="{ outline: form.kind === k }"
+                  v-for="k in ['MAKER', 'DEALER', 'STORE']"
+                  :key="k"
+                  @click="form.kind = k"
+                >
+                  {{ kinds[k] }}
+                </button>
+              </div>
               <label
                 >订阅套餐<select v-model="form.planId" required>
                   <option v-for="p in targets" :key="p.id" :value="p.id">{{ p.name }}</option>
@@ -611,7 +740,10 @@ async function save() {
                   placeholder="3–48 位字母、数字或 . _ -"
                   autocomplete="off"
               /></label>
-              <label
+              <label class="checkbox" v-if="page === 'tenants'"
+                ><input type="checkbox" v-model="form.invite" />由企业管理员通过一次性链接设置密码</label
+              >
+              <label v-if="!form.invite"
                 >初始密码<input
                   required
                   v-model="form.password"

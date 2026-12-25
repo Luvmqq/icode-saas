@@ -16,7 +16,7 @@ async function main() {
   })
   const text = (s) => p.getByText(s, { exact: true })
   const button = (s) => p.getByRole('button', { name: s, exact: true })
-  const field = (s, v) => p.locator('dialog input[name="' + s + '"]').fill(v)
+  const field = (s, v) => p.locator('dialog[aria-labelledby=sheet-title] input[name="' + s + '"]').fill(v)
   async function shot(name) {
     await p.waitForTimeout(230)
     assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'overflow: ' + name)
@@ -33,12 +33,15 @@ async function main() {
     await button('继续').click()
     await p.locator('.tr:not(.th)').first().waitFor()
   }
-  const submit = () => p.locator('dialog .primary').click()
+  const submit = () => p.locator('dialog[aria-labelledby=sheet-title] .primary').click()
   async function dismiss() {
     await p.keyboard.press('Escape')
-    await p.locator('dialog').waitFor({ state: 'hidden' })
+    await p.locator('dialog[aria-labelledby=sheet-title]').waitFor({ state: 'hidden' })
   }
-  const go = (label) => p.locator('nav').getByText(label).click()
+  const go = async (label) => {
+    await p.locator('nav').getByText(label,{exact:true}).click()
+    await p.getByRole('heading',{level:1,name:label,exact:true}).waitFor()
+  }
   try {
     await p.goto(url)
     await button('继续').waitFor()
@@ -69,12 +72,12 @@ async function main() {
       password: 'LocalDemo88',
     }))
       await field(k, v)
-    await p.locator('dialog select').selectOption({ label: unique })
+    await p.locator('dialog[aria-labelledby=sheet-title] select').selectOption({ label: unique })
     await submit()
     await row.getByText('管理').click()
-    await p.locator('dialog .quota').waitFor()
+    await p.locator('dialog[aria-labelledby=sheet-title] .quota').waitFor()
     await button('变更套餐').click()
-    await p.locator('dialog select').selectOption({ label: '专业版' })
+    await p.locator('dialog[aria-labelledby=sheet-title] select').selectOption({ label: '专业版' })
     await p.locator('.compare').first().waitFor()
     await submit()
     await row.getByText('专业版').waitFor()
@@ -116,7 +119,7 @@ async function main() {
       .filter({ hasText: '员工' + unique })
       .getByText('权限设置')
       .click()
-    await p.locator('dialog input[type="checkbox"]').uncheck()
+    await p.locator('dialog[aria-labelledby=sheet-title] input[type="checkbox"]').uncheck()
     await submit()
     await p
       .locator('.tr')

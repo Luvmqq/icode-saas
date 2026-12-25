@@ -16,6 +16,13 @@ class Quotas {
         return role.equals("ADMIN") ? ADMIN : STAFF;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    BillingLedger billing;
+
+    private int extra(long tenant, String resource) {
+        return billing == null ? 0 : billing.bonus(tenant, resource);
+    }
+
     final Store store;
     final JdbcTemplate db;
 
@@ -70,6 +77,7 @@ class Quotas {
             tenant,
             resource
         );
+        cap += extra(tenant, resource);
         int used = count(tenant, resource);
         if (used >= cap) throw new QuotaExceeded(resource, used, cap);
     }
@@ -91,7 +99,8 @@ class Quotas {
         );
         for (var row : rows) {
             int used = count(tenant, (String) row.get("resource"));
-            int cap = ((Number) row.get("cap")).intValue();
+            int cap = ((Number) row.get("cap")).intValue() + extra(tenant, (String) row.get("resource"));
+            row.put("cap", cap);
             row.put("used", used);
             row.put("remaining", Math.max(0, cap - used));
             row.put("over", Math.max(0, used - cap));
@@ -109,11 +118,7 @@ class QuotaExceeded extends Failure {
     QuotaExceeded(String resource, int used, int cap) {
         super(
             409,
-            (resource.equals(Quotas.QR)
-                        ? "二维码"
-                        : resource.equals(Quotas.ADMIN)
-                            ? "管理员席位"
-                            : "普通员工席位") +
+            (resource.equals(Quotas.QR) ? "二维码" : resource.equals(Quotas.ADMIN) ? "管理员席位" : "普通员工席位") +
                 "额度不足（已用 " +
                 used +
                 "，上限 " +

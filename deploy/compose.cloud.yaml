@@ -16,17 +16,31 @@ services:
       retries: 40
   api:
     restart: unless-stopped
-    image: icode-saas-api:latest
+    image: icode-saas-api:${ICODE_VERSION:-2.0}
     environment:
       DB_PASSWORD: ${DB_PASSWORD:?required}
       SERVER_SERVLET_SESSION_COOKIE_SECURE: "true"
       JAVA_TOOL_OPTIONS: "-Xmx512m"
-      DEMO_PASSWORD: ${DEMO_PASSWORD:?required}
-      INITIAL_PLATFORM: ${INITIAL_PLATFORM:?required}
-      INITIAL_ADMIN: ${INITIAL_ADMIN:?required}
-      INITIAL_ADMIN_B: ${INITIAL_ADMIN_B:?required}
-      INITIAL_EDITOR: ${INITIAL_EDITOR:?required}
-      INITIAL_VIEWER: ${INITIAL_VIEWER:?required}
+      DEMO_ENABLED: ${DEMO_ENABLED:-false}
+      BILLING_SANDBOX: ${BILLING_SANDBOX:-false}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?required}
+      BILLING_PUBLIC_URL: ${PUBLIC_BASE_URL:?required}
+      INITIAL_OWNER: ${INITIAL_OWNER:?required}
+      INITIAL_SUPPORT: ${INITIAL_SUPPORT:-}
+      INITIAL_SALES: ${INITIAL_SALES:-}
+      INITIAL_FINANCE: ${INITIAL_FINANCE:-}
+      INITIAL_KEEPER: ${INITIAL_KEEPER:-}
+      INITIAL_KEEPER_B: ${INITIAL_KEEPER_B:-}
+      INITIAL_PRINTER: ${INITIAL_PRINTER:-}
+      INITIAL_DEALER: ${INITIAL_DEALER:-}
+      INITIAL_SHOP1: ${INITIAL_SHOP1:-}
+      INITIAL_SHOP2: ${INITIAL_SHOP2:-}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+      INITIAL_PLATFORM: ${INITIAL_PLATFORM:-}
+      INITIAL_ADMIN: ${INITIAL_ADMIN:-}
+      INITIAL_ADMIN_B: ${INITIAL_ADMIN_B:-}
+      INITIAL_EDITOR: ${INITIAL_EDITOR:-}
+      INITIAL_VIEWER: ${INITIAL_VIEWER:-}
     depends_on:
       db:
         condition: service_healthy
@@ -35,9 +49,27 @@ services:
       interval: 4s
       timeout: 3s
       retries: 40
+  worker:
+    image: icode-saas-api:${ICODE_VERSION:-2.0}
+    restart: unless-stopped
+    environment:
+      DB_PASSWORD: ${DB_PASSWORD:?required}
+      DB_POOL: "4"
+      SPRING_PROFILES_ACTIVE: worker
+      DEMO_ENABLED: "false"
+      SPRING_FLYWAY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: "-Xmx320m"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/auth/ready"]
+      interval: 8s
+      timeout: 4s
+      retries: 30
+    depends_on:
+      api:
+        condition: service_healthy
   web:
     restart: unless-stopped
-    image: icode-cloud-web:1.0
+    image: icode-cloud-web:${ICODE_VERSION:-2.0}
     ports: ["80:80", "443:443"]
     volumes:
       - ./nginx.cloud.conf:/etc/nginx/conf.d/default.conf:ro

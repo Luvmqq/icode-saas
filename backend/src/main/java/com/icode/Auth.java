@@ -43,11 +43,19 @@ class Security {
     }
 
     @Bean
-    SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    SecurityFilterChain filterChain(HttpSecurity http, JdbcTemplate db) throws Exception {
         return http
+            .csrf(c -> c.ignoringRequestMatchers("/api/v2/billing/notify/wechat", "/api/v2/billing/notify/alipay"))
             .authorizeHttpRequests(r ->
                 r
-                    .requestMatchers("/api/auth/csrf", "/api/auth/ready", "/error")
+                    .requestMatchers(
+                        "/api/auth/csrf",
+                        "/api/auth/ready",
+                        "/error",
+                        "/api/v2/public/**",
+                        "/api/v2/billing/notify/wechat",
+                        "/api/v2/billing/notify/alipay"
+                    )
                     .permitAll()
                     .anyRequest()
                     .authenticated()
@@ -55,12 +63,16 @@ class Security {
             .formLogin(l ->
                 l
                     .loginProcessingUrl("/api/auth/login")
-                    .successHandler((req, res, a) -> res.setStatus(204))
+                    .successHandler((req, res, a) -> {
+                        db.update(
+                            "INSERT INTO audit_event(tenant_id,actor,action,subject,result) SELECT tenant_id,username,'登录','工作空间','成功' FROM app_user WHERE username=?",
+                            a.getName()
+                        );
+                        res.setStatus(204);
+                    })
                     .failureHandler((req, res, e) -> error(res, 401, "账号或密码错误，或账号已停用"))
             )
-            .logout(l ->
-                l.logoutUrl("/api/auth/logout").logoutSuccessHandler((req, res, a) -> res.setStatus(204))
-            )
+            .logout(l -> l.logoutUrl("/api/auth/logout").logoutSuccessHandler((req, res, a) -> res.setStatus(204)))
             .exceptionHandling(e ->
                 e
                     .authenticationEntryPoint((req, res, x) -> error(res, 401, "请重新登录"))
@@ -111,26 +123,16 @@ class Auth {
 
     @GetMapping("/ready")
     org.springframework.http.ResponseEntity<Void> readiness() {
-        boolean ready = Boolean.TRUE.equals(
-            db.queryForObject("SELECT EXISTS(SELECT 1 FROM app_user WHERE role='PLATFORM')", Boolean.class)
-        );
-        return org.springframework.http.ResponseEntity.status(ready ? 200 : 503).build();
+        db.queryForObject("SELECT 1", Integer.class);
+        return org.springframework.http.ResponseEntity.ok().build();
     }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    @Lazy
+    Gate gate;
 
     @GetMapping("/me")
     Map<String, Object> me() {
-        Account a = require();
-        return Map.of(
-            "name",
-            a.name,
-            "role",
-            a.role,
-            "username",
-            a.username,
-            "tenant",
-            a.tenantId == null
-                ? "PI 运营平台"
-                : db.queryForObject("SELECT name FROM tenant WHERE id=?", String.class, a.tenantId)
-        );
+        return gate.profile(require());
     }
 }

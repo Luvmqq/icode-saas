@@ -20,6 +20,10 @@ services:
         MAVEN_REPO: ${MAVEN_REPO:-https://repo.maven.apache.org/maven2}
     environment:
       DB_PASSWORD: ${DB_PASSWORD:-local-icode-demo}
+      DEMO_ENABLED: ${DEMO_ENABLED:-true}
+      BILLING_SANDBOX: ${BILLING_SANDBOX:-true}
+      INITIAL_OWNER: ${INITIAL_OWNER:-${DEMO_PASSWORD:-iCode2026!}}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
       DEMO_PASSWORD: ${DEMO_PASSWORD:-iCode2026!}
     depends_on:
       db:
@@ -29,6 +33,25 @@ services:
       interval: 4s
       timeout: 3s
       retries: 40
+  worker:
+    image: ${COMPOSE_PROJECT_NAME:-icode-saas}-api
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: worker
+      DB_PASSWORD: ${DB_PASSWORD:-local-icode-demo}
+      DEMO_ENABLED: "false"
+      DB_POOL: "4"
+      JAVA_TOOL_OPTIONS: "-Xmx384m"
+      SPRING_FLYWAY_ENABLED: "false"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/auth/ready"]
+      interval: 8s
+      timeout: 4s
+      retries: 30
+    depends_on:
+      api:
+        condition: service_healthy
   web:
     build:
       context: .

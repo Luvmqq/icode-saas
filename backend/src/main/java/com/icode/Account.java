@@ -13,7 +13,8 @@ public class Account {
 
     public Long tenantId;
     public String username, name, role, passwordHash;
-    public Boolean active;
+    public Boolean active, isOwner;
+    public String platformDuty, department, jobTitle;
 }
 
 @Mapper

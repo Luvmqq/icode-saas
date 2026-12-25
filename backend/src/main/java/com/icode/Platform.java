@@ -12,6 +12,9 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/platform")
 public class Platform {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    Gate gate;
+
     private final Store store;
     private final Auth auth;
     private final Quotas quotas;
@@ -39,8 +42,13 @@ public class Platform {
         @NotBlank @Pattern(regexp = "[a-zA-Z0-9_-]{2,32}") String code,
         @NotBlank @Size(max = 60) String contact,
         @Email @NotBlank @Size(max = 120) String email,
-        @NotNull Boolean active
-    ) {}
+        @NotNull Boolean active,
+        @Pattern(regexp = "MAKER|DEALER|STORE") String kind
+    ) {
+        Company(String n, String c, String contact, String email, Boolean active) {
+            this(n, c, contact, email, active, "MAKER");
+        }
+    }
 
     record Onboard(
         @NotNull @Valid Company company,
@@ -62,20 +70,20 @@ public class Platform {
 
     @GetMapping("/plans")
     List<Map<String, Object>> plans() {
-        auth.require("PLATFORM");
+        gate.require("platform.plans");
         return db.queryForList(PLAN_SQL + " GROUP BY p.id ORDER BY p.id");
     }
 
     @GetMapping("/plans/{id}")
     Map<String, Object> plan(@PathVariable long id) {
-        auth.require("PLATFORM");
+        gate.require("platform.plans");
         return store.one(PLAN_SQL + " WHERE p.id=? GROUP BY p.id", id);
     }
 
     @PostMapping("/plans")
     @Transactional
     public Map<String, Long> createPlan(@Valid @RequestBody PlanInput p) {
-        auth.require("PLATFORM");
+        gate.require("platform.plans");
         return Map.of("id", addPlan(p));
     }
 
@@ -104,7 +112,7 @@ public class Platform {
     @PutMapping("/plans/{id}")
     @Transactional
     public void editPlan(@PathVariable long id, @Valid @RequestBody PlanInput p) {
-        auth.require("PLATFORM");
+        gate.require("platform.plans");
         store.one("SELECT id FROM plan WHERE id=? FOR UPDATE", id);
         db.update("UPDATE plan SET name=?,active=? WHERE id=?", p.name.trim(), p.active, id);
         setCaps(id, p);
@@ -113,16 +121,15 @@ public class Platform {
     @DeleteMapping("/plans/{id}")
     @Transactional
     public Map<String, Boolean> retire(@PathVariable long id) {
-        auth.require("PLATFORM");
-        boolean used = Boolean.TRUE.equals(
-            store.one("SELECT used FROM plan WHERE id=? FOR UPDATE", id).get("used")
-        );
+        gate.require("platform.plans");
+        boolean used = Boolean.TRUE.equals(store.one("SELECT used FROM plan WHERE id=? FOR UPDATE", id).get("used"));
         db.update(used ? "UPDATE plan SET active=0 WHERE id=?" : "DELETE FROM plan WHERE id=?", id);
         return Map.of("retired", used);
     }
 
     private static final String TENANTS = """
-        SELECT t.id,t.name,t.active,t.code,t.contact,t.email,s.plan_name AS planName,s.plan_id AS planId,
+        SELECT t.id,t.name,t.active,t.code,t.kind,t.contact,t.email,s.plan_name AS planName,s.plan_id AS planId,
+         EXISTS(SELECT 1 FROM admin_activation a WHERE a.tenant_id=t.id AND a.used_at IS NULL) AS pending_activation,
          (SELECT COUNT(*) FROM qr_code q WHERE q.tenant_id=t.id AND q.active=1) AS qrUsed,
          (SELECT cap FROM subscription_quota WHERE tenant_id=t.id AND resource='QR_CODE') AS qrCap
         FROM tenant t JOIN subscription s ON s.tenant_id=t.id
@@ -130,35 +137,41 @@ public class Platform {
 
     @GetMapping("/tenants")
     List<Map<String, Object>> tenants() {
-        auth.require("PLATFORM");
+        gate.require("platform.tenants");
         return db.queryForList(TENANTS + " ORDER BY t.id DESC");
     }
 
     @GetMapping("/tenants/{id}")
     Map<String, Object> tenant(@PathVariable long id) {
-        auth.require("PLATFORM");
+        gate.require("platform.tenants");
         return store.one(TENANTS + " WHERE t.id=?", id);
     }
 
     @PostMapping("/tenants")
     @Transactional
     public Map<String, Long> onboard(@Valid @RequestBody Onboard in) {
-        auth.require("PLATFORM");
+        gate.require("platform.tenants");
         return Map.of("id", addTenant(in));
     }
 
-    long addTenant(Onboard in) {
-        Company c = in.company;
+    long provisionCompany(Company c, long planId) {
         long id = store.insert(
-            "INSERT INTO tenant(name,code,contact,email,active) VALUES(?,?,?,?,?)",
+            "INSERT INTO tenant(name,code,contact,email,active,kind) VALUES(?,?,?,?,?,?)",
             c.name.trim(),
             c.code,
             c.contact,
             c.email,
-            c.active
+            c.active,
+            c.kind == null ? "MAKER" : c.kind
         );
-        quotas.assign(id, in.planId);
+        quotas.assign(id, planId);
         quotas.check(id, Quotas.ADMIN);
+        return id;
+    }
+
+    long addTenant(Onboard in) {
+        Company c = in.company;
+        long id = provisionCompany(c, in.planId);
         db.update(
             "INSERT INTO app_user(tenant_id,username,name,role,password_hash) VALUES(?,?,?,'ADMIN',?)",
             id,
@@ -172,7 +185,7 @@ public class Platform {
     @PatchMapping("/tenants/{id}")
     @Transactional
     public void update(@PathVariable long id, @Valid @RequestBody Company c) {
-        auth.require("PLATFORM");
+        gate.require("platform.tenants");
         store.lockTenant(id);
         db.update(
             "UPDATE tenant SET name=?,code=?,contact=?,email=?,active=? WHERE id=?",
@@ -187,13 +200,13 @@ public class Platform {
 
     @GetMapping("/tenants/{id}/subscription")
     Map<String, Object> subscription(@PathVariable long id) {
-        auth.require("PLATFORM");
+        gate.require("platform.tenants");
         return quotas.summary(id);
     }
 
     @PutMapping("/tenants/{id}/subscription")
     public void change(@PathVariable long id, @Valid @RequestBody Switch input) {
-        auth.require("PLATFORM");
+        gate.require("platform.tenants");
         quotas.assign(id, input.planId);
     }
 }

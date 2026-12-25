@@ -17,3 +17,5 @@ letsencrypt/
 *.log
 *.zip
 *.iml
+__pycache__/
+*.pyc
