@@ -1,0 +1,136 @@
+package com.icode;
+
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.util.*;
+import org.springframework.context.annotation.*;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.userdetails.*;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.csrf.CsrfToken;
+import org.springframework.web.bind.annotation.*;
+
+@Configuration
+class Security {
+
+    @Bean
+    PasswordEncoder encoder() {
+        return new BCryptPasswordEncoder();
+    }
+
+    @Bean
+    UserDetailsService users(Auth auth) {
+        return username -> {
+            Account a = auth.find(username);
+            if (a == null) throw new UsernameNotFoundException("Unknown user");
+            return User.withUsername(a.username)
+                .password(a.passwordHash)
+                .roles(a.role)
+                .disabled(!auth.enabled(a))
+                .build();
+        };
+    }
+
+    private static void error(HttpServletResponse res, int status, String message) throws IOException {
+        res.setStatus(status);
+        res.setContentType("application/json;charset=UTF-8");
+        res.getWriter().write("{\"message\":\"" + message + "\"}");
+    }
+
+    @Bean
+    SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+        return http
+            .authorizeHttpRequests(r ->
+                r
+                    .requestMatchers("/api/auth/csrf", "/api/auth/ready", "/error")
+                    .permitAll()
+                    .anyRequest()
+                    .authenticated()
+            )
+            .formLogin(l ->
+                l
+                    .loginProcessingUrl("/api/auth/login")
+                    .successHandler((req, res, a) -> res.setStatus(204))
+                    .failureHandler((req, res, e) -> error(res, 401, "账号或密码错误，或账号已停用"))
+            )
+            .logout(l ->
+                l.logoutUrl("/api/auth/logout").logoutSuccessHandler((req, res, a) -> res.setStatus(204))
+            )
+            .exceptionHandling(e ->
+                e
+                    .authenticationEntryPoint((req, res, x) -> error(res, 401, "请重新登录"))
+                    .accessDeniedHandler((req, res, x) -> error(res, 403, "请求失效，请刷新页面后重试"))
+            )
+            .build();
+    }
+}
+
+@RestController
+@RequestMapping("/api/auth")
+class Auth {
+
+    private final Accounts accounts;
+    private final JdbcTemplate db;
+
+    Auth(Accounts accounts, JdbcTemplate db) {
+        this.accounts = accounts;
+        this.db = db;
+    }
+
+    Account find(String name) {
+        return accounts.selectOne(Wrappers.<Account>query().eq("username", name));
+    }
+
+    boolean enabled(Account a) {
+        return (
+            a.active &&
+            (a.tenantId == null ||
+                db.queryForObject("SELECT active FROM tenant WHERE id=?", Boolean.class, a.tenantId))
+        );
+    }
+
+    Account require(String... roles) {
+        Account a = find(SecurityContextHolder.getContext().getAuthentication().getName());
+        if (a == null || !enabled(a)) throw new Failure(401, "账号或企业已停用");
+        if (roles.length > 0 && !Arrays.asList(roles).contains(a.role)) throw new Failure(
+            403,
+            "当前角色没有操作权限"
+        );
+        return a;
+    }
+
+    @GetMapping("/csrf")
+    Map<String, String> csrf(CsrfToken token) {
+        return Map.of("token", token.getToken());
+    }
+
+    @GetMapping("/ready")
+    org.springframework.http.ResponseEntity<Void> readiness() {
+        boolean ready = Boolean.TRUE.equals(
+            db.queryForObject("SELECT EXISTS(SELECT 1 FROM app_user WHERE role='PLATFORM')", Boolean.class)
+        );
+        return org.springframework.http.ResponseEntity.status(ready ? 200 : 503).build();
+    }
+
+    @GetMapping("/me")
+    Map<String, Object> me() {
+        Account a = require();
+        return Map.of(
+            "name",
+            a.name,
+            "role",
+            a.role,
+            "username",
+            a.username,
+            "tenant",
+            a.tenantId == null
+                ? "PI 运营平台"
+                : db.queryForObject("SELECT name FROM tenant WHERE id=?", String.class, a.tenantId)
+        );
+    }
+}

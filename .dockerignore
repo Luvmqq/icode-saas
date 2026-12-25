@@ -1,0 +1,8 @@
+**
+!frontend/
+!frontend/src/**
+!frontend/*.json
+!frontend/*.html
+!frontend/vite.config.ts
+!deploy/
+!deploy/nginx.conf

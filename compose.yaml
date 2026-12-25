@@ -1,0 +1,47 @@
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: icode
+      MYSQL_USER: icode
+      MYSQL_PASSWORD: ${DB_PASSWORD:-local-icode-demo}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    volumes:
+      - db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql --protocol=tcp -h127.0.0.1 -uicode icode -e 'select 1' >/dev/null 2>&1"]
+      interval: 4s
+      timeout: 5s
+      retries: 40
+  api:
+    build:
+      context: ./backend
+      args:
+        MAVEN_REPO: ${MAVEN_REPO:-https://repo.maven.apache.org/maven2}
+    environment:
+      DB_PASSWORD: ${DB_PASSWORD:-local-icode-demo}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-iCode2026!}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/auth/ready"]
+      interval: 4s
+      timeout: 3s
+      retries: 40
+  web:
+    build:
+      context: .
+      args:
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+    ports: ["127.0.0.1:${WEB_PORT:-18080}:80"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/api/auth/ready"]
+      interval: 4s
+      timeout: 3s
+      retries: 15
+    depends_on:
+      api:
+        condition: service_healthy
+volumes:
+  db-data:

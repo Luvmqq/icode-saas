@@ -1,0 +1,1 @@
+<settings><mirrors><mirror><id>build-repo</id><mirrorOf>central</mirrorOf><url>${env.MAVEN_REPO}</url></mirror></mirrors></settings>
