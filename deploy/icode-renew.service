@@ -1,0 +1,11 @@
+[Unit]
+Description=Check iCode demonstration TLS certificate
+Wants=network-online.target
+After=network-online.target icode-docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/icode-saas/release
+ExecStart=/bin/bash /opt/icode-saas/release/renew.sh
+UMask=0077
+TimeoutStartSec=15min

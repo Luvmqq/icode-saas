@@ -53,6 +53,7 @@ $env:TEST_PORT = '18081'
 $env:COMPOSE_PROJECT_NAME = 'icode-check'
 docker compose up -d --build --wait
 node tests/acceptance.mjs
+node tests/session.mjs
 ```
 
 浏览器测试额外需要 Playwright 和浏览器，以下示例使用本机 Edge。在同一测试终端执行，默认演示数据应保持可用。
@@ -67,10 +68,13 @@ docker compose down
 
 ## 文档
 
+- [功能与安全验证报告 PDF](docs/iCode_功能与安全验证报告.pdf) · [AI 工具及资源使用情况 PDF](docs/iCode_AI工具及资源使用情况.pdf)
 - [业务分析、角色、架构、数据库与接口](docs/01-业务与技术设计.md)
 - [验证结果、已知限制与功能完成情况](docs/02-测试与范围.md)
 - [商业化实施计划、投入与阶段验收](docs/03-商业化实施计划.md)
 - [AI 辅助开发与资源记录](docs/04-AI辅助开发记录.md)
+- [云端部署、证书与运维](docs/05-云端部署.md)
+- [演示与技术答辩提纲](docs/06-演示与答辩.md)
 - [前端依赖许可说明](docs/前端依赖许可.md)
 
 ## 使用边界
