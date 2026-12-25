@@ -68,6 +68,7 @@ docker compose down
 
 ## 文档
 
+- [完整交付文档 PDF（6 页）](docs/iCode_企业级SaaS平台管理系统交付文档.pdf)
 - [业务需求与技术设计 PDF](docs/iCode_业务需求与技术设计.pdf) · [商业化落地方案 PDF](docs/iCode_商业化落地方案.pdf)
 - [功能与安全验证报告 PDF](docs/iCode_功能与安全验证报告.pdf) · [AI 工具及资源使用情况 PDF](docs/iCode_AI工具及资源使用情况.pdf)
 - [业务分析、角色、架构、数据库与接口](docs/01-业务与技术设计.md)
