@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { RefreshCw } from '@lucide/vue'
-import { api, notify, type Row } from './api'
+import { api, me, notify, type Row } from './api'
 defineProps<{ page: string }>()
 const url = '/v2/portal/operations'
 const loaded = ref(false)
@@ -75,21 +75,21 @@ onMounted(() => run())
         <h3>平台设置</h3>
         <label
           >工作台公告<input
-            :disabled="!loaded || busy"
+            :disabled="!loaded || busy || me?.demoSession"
             v-model.trim="state.notice"
             maxlength="180"
             placeholder="留空关闭公告"
         /></label>
         <label
           >单次支持授权最长时间（分钟）<input
-            :disabled="!loaded || busy"
+            :disabled="!loaded || busy || me?.demoSession"
             v-model.number="state.minutes"
             type="number"
             min="1"
             max="1440"
             required
         /></label>
-        <button class="primary" :disabled="!loaded || busy">保存设置</button>
+        <button class="primary" :disabled="!loaded || busy || me?.demoSession">保存设置</button>
       </form>
     </div>
     <div class="pi-card">

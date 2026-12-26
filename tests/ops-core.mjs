@@ -1,3 +1,4 @@
+import { openPasswordForm } from './login-form.mjs'
 // Destructive workflows only against independent local fixtures.
 import { context } from './demo-session.mjs'
 import { chromium } from 'playwright'
@@ -59,6 +60,7 @@ async function ops(user) {
   }
   try {
     await p.goto(site + '/login')
+    await openPasswordForm(p)
     await p.locator('[autocomplete=username]').fill(user)
     await p.locator('[autocomplete=current-password]').fill(ctx.password(user))
     await button('继续').click()

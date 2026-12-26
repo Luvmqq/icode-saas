@@ -1,3 +1,4 @@
+import { openPasswordForm } from './login-form.mjs'
 // Read-only regression for the local demo after seedMaker and seedFlow.
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
@@ -68,6 +69,7 @@ try {
       if (r.status() >= 400 && path !== '/api/auth/me') errors.push([key, path, r.status()])
     })
     await page.goto(ctx.site + '/login')
+    await openPasswordForm(page)
     await page.locator('[autocomplete=username]').fill(key)
     await page.locator('[autocomplete=current-password]').fill(ctx.password(key))
     await page.getByRole('button', { name: '继续' }).click()

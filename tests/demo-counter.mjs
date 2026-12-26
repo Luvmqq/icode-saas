@@ -1,3 +1,4 @@
+import { openPasswordForm } from './login-form.mjs'
 import { chromium } from 'playwright'
 import { context } from './demo-session.mjs'
 import { mkdirSync } from 'node:fs'
@@ -35,6 +36,7 @@ const page = async (key, width = 1366) => {
   p.setDefaultTimeout(11500)
   if (key) {
     await p.goto(site + '/login')
+    await openPasswordForm(p)
     await p.locator('[autocomplete=username]').fill(key)
     await p.locator('[autocomplete=current-password]').fill(ctx.password(key))
     await p.getByRole('button', { name: '继续' }).click()

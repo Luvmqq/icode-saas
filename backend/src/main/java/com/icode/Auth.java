@@ -3,6 +3,11 @@ package com.icode;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationManager;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import java.util.*;
 import org.springframework.context.annotation.*;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -44,6 +49,11 @@ class Security {
 
     @Bean
     SecurityFilterChain filterChain(HttpSecurity http, JdbcTemplate db) throws Exception {
+        AuthorizationManager<RequestAuthorizationContext> signedInWithPassword = (source, request) -> {
+            var a = source.get();
+            return new AuthorizationDecision(a != null && a.isAuthenticated()
+                && !(a instanceof AnonymousAuthenticationToken) && !DemoLogin.isDemo(a));
+        };
         return http
             .csrf(c -> c.ignoringRequestMatchers("/api/v2/billing/notify/wechat", "/api/v2/billing/notify/alipay"))
             .authorizeHttpRequests(r ->
@@ -51,12 +61,22 @@ class Security {
                     .requestMatchers(
                         "/api/auth/csrf",
                         "/api/auth/ready",
+                        "/api/auth/demo",
                         "/error",
                         "/api/v2/public/**",
                         "/api/v2/billing/notify/wechat",
                         "/api/v2/billing/notify/alipay"
                     )
                     .permitAll()
+                    .requestMatchers(HttpMethod.POST,
+                        "/api/members", "/api/platform/tenants", "/api/v2/activation/**",
+                        "/api/v2/portal/staff", "/api/v2/portal/roles", "/api/v2/portal/assign",
+                        "/api/v2/portal/password", "/api/v2/portal/menus")
+                    .access(signedInWithPassword)
+                    .requestMatchers(HttpMethod.PATCH, "/api/members/*", "/api/platform/tenants/*")
+                    .access(signedInWithPassword)
+                    .requestMatchers(HttpMethod.PUT, "/api/v2/portal/operations")
+                    .access(signedInWithPassword)
                     .anyRequest()
                     .authenticated()
             )
@@ -76,7 +96,9 @@ class Security {
             .exceptionHandling(e ->
                 e
                     .authenticationEntryPoint((req, res, x) -> error(res, 401, "请重新登录"))
-                    .accessDeniedHandler((req, res, x) -> error(res, 403, "请求失效，请刷新页面后重试"))
+                    .accessDeniedHandler((req, res, x) -> error(res, 403,
+                        DemoLogin.isDemo(SecurityContextHolder.getContext().getAuthentication())
+                            ? "此操作需要使用账号密码登录" : "请求失效，请刷新页面后重试"))
             )
             .build();
     }
@@ -133,6 +155,8 @@ class Auth {
 
     @GetMapping("/me")
     Map<String, Object> me() {
-        return gate.profile(require());
+        var profile = gate.profile(require());
+        profile.put("demoSession", DemoLogin.isDemo(SecurityContextHolder.getContext().getAuthentication()));
+        return profile;
     }
 }

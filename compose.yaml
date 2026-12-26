@@ -21,6 +21,7 @@ services:
     environment:
       DB_PASSWORD: ${DB_PASSWORD:-local-icode-demo}
       DEMO_ENABLED: ${DEMO_ENABLED:-true}
+      DEMO_QUICK_LOGIN: ${DEMO_QUICK_LOGIN:-false}
       BILLING_SANDBOX: ${BILLING_SANDBOX:-true}
       INITIAL_OWNER: ${INITIAL_OWNER:-${DEMO_PASSWORD:-iCode2026!}}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}

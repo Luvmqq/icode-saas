@@ -1,3 +1,4 @@
+import { openPasswordForm } from './login-form.mjs'
 // Run tests/stocktake.mjs first on a disposable demo instance. No screenshots include label data.
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
@@ -28,6 +29,7 @@ try {
     return response.json()
   }
   await page.goto(origin + '/login')
+  await openPasswordForm(page)
   await page.locator('[autocomplete=username]').fill('admin')
   await page.locator('[autocomplete=current-password]').fill(process.env.DEMO_PASSWORD || 'iCode2026!')
   await button('继续').click()

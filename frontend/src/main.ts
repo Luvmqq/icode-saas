@@ -9,6 +9,10 @@ import './style.css'
 import './commercial.css'
 const router = createRouter({
   history: createWebHistory(),
+  scrollBehavior(to, from) {
+    if (from.path === '/login' || to.path === '/login') return { top: 0, left: 0 }
+    return false
+  },
   routes: [
     { path: '/login', component: Login },
     { path: '/:side(platform|app)/:page', component: Workspace },

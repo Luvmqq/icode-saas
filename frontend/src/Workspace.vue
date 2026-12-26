@@ -169,7 +169,11 @@ const selected = ref<Row>({}),
   dialog = ref<HTMLDialogElement>()
 const path = platform ? '/platform/' + page : '/' + page
 const editable = computed(
-  () => !!pages[page] && (page !== 'products' || !readOnly) && page !== 'subscription',
+  () =>
+    !(user.demoSession && ['members', 'tenants'].includes(page)) &&
+    !!pages[page] &&
+    (page !== 'products' || !readOnly) &&
+    page !== 'subscription',
 )
 const list = computed(() =>
   items.value.filter(
@@ -442,7 +446,7 @@ async function save() {
         <span class="tile"><Building /></span>
         <div>
           <b>{{ user.tenant }}</b
-          ><small>{{ kinds[user.kind] }}工作空间</small>
+          ><small>{{ kinds[user.kind] }}工作空间{{ user.demoSession ? ' · 演示' : '' }}</small>
         </div>
       </div>
       <div class="menu-search">
@@ -483,13 +487,14 @@ async function save() {
       </div>
     </aside>
     <main :inert="side">
-      <header>
+      <header :class="{ demo: user.demoSession }">
         <button class="icon toggle" @click="setSidebar(true)" aria-label="展开侧栏" :aria-expanded="side">
           <Menu />
         </button>
         <span>{{ user.tenant }}</span
         ><ChevronRight /><span class="crumb" v-if="entry.group !== title">{{ entry.group }}　/</span
         >{{ title }}
+        <button v-if="user.demoSession" class="link demo-switch" @click="logout">切换角色</button>
         <button class="icon" aria-label="刷新数据" title="刷新数据" @click="load" :disabled="loading">
           <RefreshCw />
         </button>
@@ -500,14 +505,19 @@ async function save() {
           <button v-if="editable" class="primary" @click="open('new')"><Plus />{{ createLabel }}</button>
         </div>
         <p v-if="description" class="sub">{{ description }}</p>
+        <p
+          class="sub"
+          v-if="
+            user.demoSession &&
+            ['staff', 'menus', 'roles', 'organization', 'members', 'tenants', 'operations'].includes(page)
+          "
+        >
+          演示身份可查看资料，账号、权限及系统设置需使用密码登录后修改。
+        </p>
         <div v-if="component" class="module"><component :is="component" :page="page" :key="refresh" /></div>
         <template v-else>
-          <ProductTransfer
-            v-if="page === 'products'"
-            :rows="list"
-            @done="reloadProducts"
-          />
-          <Transfer v-if="page === 'members' && admin" />
+          <ProductTransfer v-if="page === 'products'" :rows="list" @done="reloadProducts" />
+          <Transfer v-if="page === 'members' && admin && !user.demoSession" />
           <div class="quick" v-if="page === 'products' && can('print.read')">
             <RouterLink to="/app/print-batches">生产批次 <ArrowUpRight /></RouterLink
             ><RouterLink to="/app/print-jobs">批量制码与打印 <ArrowUpRight /></RouterLink>
@@ -647,7 +657,7 @@ async function save() {
                     </button>
                   </template>
                   <button
-                    v-if="page !== 'plans'"
+                    v-if="page !== 'plans' && !(user.demoSession && page === 'members')"
                     class="link"
                     @click="open(page === 'products' ? 'codes' : page === 'tenants' ? 'info' : 'access', i)"
                   >
@@ -674,13 +684,13 @@ async function save() {
           <template v-if="mode === 'info'">
             <div class="line">
               <h3>{{ selected.name }}</h3>
-              <button type="button" class="outline" @click="open('edit', selected)">
+              <button type="button" v-if="!user.demoSession" class="outline" @click="open('edit', selected)">
                 <Pencil />编辑企业
               </button>
             </div>
             <p>{{ selected.code }} · {{ selected.active ? '服务已启用' : '服务已停用' }}</p>
             <button
-              v-if="selected.pending_activation"
+              v-if="selected.pending_activation && !user.demoSession"
               type="button"
               class="outline"
               @click="renew"
@@ -933,3 +943,23 @@ async function save() {
     </dialog>
   </div>
 </template>
+<style scoped>
+.demo-switch {
+  margin-left: auto;
+  white-space: nowrap;
+  font-size: 13px;
+  flex: none;
+}
+header .demo-switch + .icon {
+  margin-left: 0;
+}
+header.demo .icon {
+  flex-shrink: 0;
+}
+@media (max-width: 420px) {
+  header.demo > span,
+  header.demo > svg {
+    display: none;
+  }
+}
+</style>

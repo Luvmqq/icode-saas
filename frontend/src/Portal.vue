@@ -603,7 +603,9 @@ async function changePassword() {
             <div class="po-meta">
               {{ m.department || '未分部门' }} · {{ m.job || '未分岗位' }}<small>{{ dutyNames(m) }}</small>
             </div>
-            <button class="outline" @click="open('assign', m)"><Pencil />分配</button>
+            <button v-if="!user.demoSession" class="outline" @click="open('assign', m)">
+              <Pencil />分配
+            </button>
           </div>
           <div v-if="!members.length" class="po-empty">没有匹配的成员</div>
         </div>
@@ -615,7 +617,7 @@ async function changePassword() {
         <div class="po-search">
           <Search /><input aria-label="搜索角色" type="search" placeholder="搜索角色" v-model="search" />
         </div>
-        <button class="primary" @click="open('role')"><Plus />新建角色</button>
+        <button v-if="!user.demoSession" class="primary" @click="open('role')"><Plus />新建角色</button>
       </div>
       <div class="pi-grid">
         <div
@@ -625,7 +627,14 @@ async function changePassword() {
         >
           <div class="po-heading">
             <h3>{{ r.name }}</h3>
-            <button class="icon" :aria-label="'编辑' + r.name" @click="open('role', r)"><Pencil /></button>
+            <button
+              v-if="!user.demoSession"
+              class="icon"
+              :aria-label="'编辑' + r.name"
+              @click="open('role', r)"
+            >
+              <Pencil />
+            </button>
           </div>
           <p class="pi-hint">{{ scopeText(r) }}</p>
           <div class="po-chips">
@@ -633,7 +642,9 @@ async function changePassword() {
           </div>
           <div class="pi-list po-role-tail">
             <div><Users />{{ data.members.filter((m: Row) => roleList(m).includes(r.id)).length }} 人</div>
-            <button @click="open('role', { ...r, id: null, name: r.name + '副本' })">复制角色</button>
+            <button v-if="!user.demoSession" @click="open('role', { ...r, id: null, name: r.name + '副本' })">
+              复制角色
+            </button>
           </div>
         </div>
       </div>
@@ -642,7 +653,7 @@ async function changePassword() {
         <p>创建角色后，可在「部门与岗位」分配给成员。</p>
       </div>
       <RouterLink v-if="isVisible('organization')" :to="base + 'organization'" class="po-smalllink"
-        >前往部门与岗位分配角色<ArrowRight
+        >{{ user.demoSession ? '查看部门与岗位' : '前往部门与岗位分配角色' }}<ArrowRight
       /></RouterLink>
     </template>
 
@@ -656,7 +667,7 @@ async function changePassword() {
             placeholder="搜索姓名或账号"
           />
         </div>
-        <button class="primary" @click="open('staff')"><Plus />新增人员</button>
+        <button v-if="!user.demoSession" class="primary" @click="open('staff')"><Plus />新增人员</button>
       </div>
       <div class="pi-card">
         <div class="pi-list" v-for="p in records.filter((v) => match(v.name, v.username))" :key="p.id">
@@ -669,7 +680,9 @@ async function changePassword() {
           </div>
           <span class="po-meta">{{ p.owner ? '平台所有者' : duties[p.duty] }}</span>
           <span class="po-pill" :class="{ muted: !p.active }">{{ p.active ? '启用' : '停用' }}</span>
-          <button class="outline" v-if="!p.owner" @click="open('staff', p)"><Pencil />编辑</button>
+          <button class="outline" v-if="!p.owner && !user.demoSession" @click="open('staff', p)">
+            <Pencil />编辑
+          </button>
           <span v-else class="po-locked"><LockKeyhole />保留</span>
         </div>
       </div>
@@ -694,7 +707,13 @@ async function changePassword() {
               <h3>{{ group.name }}</h3>
             </div>
           </div>
-          <button v-for="m of group.entries" :key="m.key" class="po-branch" @click="open('menu', m)">
+          <button
+            v-for="m of group.entries"
+            :key="m.key"
+            :disabled="user.demoSession"
+            class="po-branch"
+            @click="open('menu', m)"
+          >
             {{ m.name }}<small>{{ m.hidden ? '隐藏' : '显示' }}</small
             ><Pencil />
           </button>
@@ -734,7 +753,7 @@ async function changePassword() {
             <span v-for="p in user.permissions" :key="p">{{ allow[p] || p }}</span>
           </div>
         </div>
-        <form class="pi-card" @submit.prevent="changePassword">
+        <form v-if="!user.demoSession" class="pi-card" @submit.prevent="changePassword">
           <h3>修改密码</h3>
           <label
             >当前密码<input v-model="access.current" type="password" autocomplete="current-password" required

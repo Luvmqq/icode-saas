@@ -1,3 +1,4 @@
+import { openPasswordForm } from './login-form.mjs'
 // Disposable local demo only. Requires worker, demo data and Playwright for Chromium.
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
@@ -109,6 +110,7 @@ try {
   page.on('pageerror', (e) => errors.push(e.message))
   page.setDefaultTimeout(7000)
   await page.goto(site + '/login')
+  await openPasswordForm(page)
   await page.getByPlaceholder('输入账号').fill('owner')
   await page.getByPlaceholder('输入密码').fill(ctx.password('owner'))
   await page.getByRole('button', { name: '继续', exact: true }).click()

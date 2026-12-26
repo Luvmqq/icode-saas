@@ -299,10 +299,8 @@ public class BillingController {
         );
         if ("BANK".equals(data.get("channel"))) data.put(
             "bank",
-            env.getProperty(
-                "billing.bank-details",
-                provider.sandbox() ? "演示收款信息 · 请勿实际汇款" : "请联系平台财务获取对公账户"
-            )
+            provider.sandbox() ? "演示收款信息 · 请勿实际汇款" :
+                env.getProperty("billing.bank-details", "请联系平台财务获取对公账户")
         );
         return data;
     }

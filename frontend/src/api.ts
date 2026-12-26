@@ -20,6 +20,7 @@ export interface User {
   job: string
   duty: string
   owner: boolean
+  demoSession?: boolean
   menus: Record<string, { name: string; hidden: boolean }>
   name: string
   username: string
@@ -73,7 +74,7 @@ export async function api<T = Row>(path: string, method = 'GET', body?: Row | UR
     body: body instanceof URLSearchParams ? body : JSON.stringify(body),
   })
   if (response.status === 429) {
-    throw Error(path === '/auth/login' ? '登录请求较多，请稍等片刻再试。' : '操作过于频繁，请稍后再试。')
+    throw Error(path.startsWith('/auth/') ? '登录请求较多，请稍等片刻再试。' : '操作过于频繁，请稍后再试。')
   }
   const raw = await response.text()
   let data

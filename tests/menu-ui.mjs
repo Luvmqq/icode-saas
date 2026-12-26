@@ -30,9 +30,14 @@ async function run(key) {
         issues.push([key, path, r.status(), new URL(r.url()).pathname.split('/').slice(0, 5).join('/')])
     })
     await p.goto(ctx.site + '/login')
-    await p.locator('[autocomplete=username]').fill(key)
-    await p.locator('[autocomplete=current-password]').fill(ctx.password(key))
-    await p.getByRole('button', { name: '继续' }).click()
+    await p.locator('.demo-picker, .login form').first().waitFor()
+    if (await p.locator('.demo-picker').isVisible()) {
+      await p.locator('[data-demo="' + key + '"]').click()
+    } else {
+      await p.locator('[autocomplete=username]').fill(key)
+      await p.locator('[autocomplete=current-password]').fill(ctx.password(key))
+      await p.getByRole('button', { name: '继续' }).click()
+    }
     await p.locator('nav.tree').waitFor()
     const links = await p
       .locator('nav.tree a')

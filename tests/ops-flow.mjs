@@ -1,3 +1,4 @@
+import { openPasswordForm } from './login-form.mjs'
 // Browser operations against a disposable local service. Fixture APIs create new SKUs,
 // new labels and two throwaway counterparties; every logged business operation uses the UI.
 import assert from 'node:assert/strict'
@@ -105,6 +106,7 @@ async function enter(name) {
   p.on('pageerror', (e) => errors.push([name, 'page error', e.name]))
   p.on('dialog', (d) => d.accept())
   await p.goto(site + '/login')
+  await openPasswordForm(p)
   await p.locator('[autocomplete=username]').fill(name)
   await p
     .locator('[autocomplete=current-password]')

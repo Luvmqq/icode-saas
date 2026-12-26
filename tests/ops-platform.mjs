@@ -1,3 +1,4 @@
+import { openPasswordForm } from './login-form.mjs'
 // Isolated local demo only. Run with Node 22+ and Playwright. All password changes are on disposable accounts.
 import { chromium } from 'playwright'
 import { randomUUID } from 'node:crypto'
@@ -113,6 +114,7 @@ async function login(account, pass = demo, alias = account) {
   states.set(p, { user: alias, errors: [], last: null })
   p.on('pageerror', (e) => states.get(p).errors.push(e.name))
   await p.goto(site + '/login')
+  await openPasswordForm(p)
   await p.locator('[autocomplete="username"]').fill(account)
   await p.locator('[autocomplete="current-password"]').fill(pass)
   await btn(p, '继续').click()

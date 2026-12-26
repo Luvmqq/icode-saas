@@ -1,3 +1,4 @@
+import { openPasswordForm } from './login-form.mjs'
 // Run against an isolated local demo only. Requires Playwright, Chromium and a running worker.
 // Set MAKER_FAILURE_FIXTURE=icode-v2 only for local 18191 with the icode-v2 Docker Compose stack.
 // This enables failure/retry tests for dedicated newly created requests, then cancels them.
@@ -143,6 +144,7 @@ async function login(user, pwd = ctx.password(user)) {
   p.on('dialog', (d) => d.accept())
   await p.context().grantPermissions(['clipboard-read', 'clipboard-write', 'camera'], { origin: site })
   await p.goto(site + '/login')
+  await openPasswordForm(p)
   await p.locator('[autocomplete=username]').fill(user, { timeout: 45000 })
   await p.locator('[autocomplete=current-password]').fill(pwd)
   await click(p, '继续')
