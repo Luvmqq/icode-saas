@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { beijing } from './api'
 import { computed, onUnmounted, ref, watch, nextTick } from 'vue'
 import {
   Plus,
@@ -86,7 +87,7 @@ const status: Record<string, string> = {
 }
 const mode = (value: string) => modeName[value] || '单外码'
 const freshKey = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
-const date = (value: string) => (value ? String(value).slice(0, 16).replace('T', ' ') : '')
+const date = (value: string) => (value ? beijing(value) : '')
 const selectedBatch = computed(() => catalog.value.batches.find((v) => v.id === job.value.batchId))
 const totalLog = computed(() => Number(job.value.cartons || 0) + Number(job.value.pallets || 0))
 const stock = (type: string) => Number(balances.value[type]?.available || 0).toLocaleString()

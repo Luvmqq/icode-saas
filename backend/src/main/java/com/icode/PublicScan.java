@@ -87,20 +87,36 @@ class PublicScan {
             now,
             enabled
         );
-        for (var c : rows)
+        for (var c : rows) {
+            // Partner sharing covers business accounts. Only the store's explicitly published
+            // redemption instructions are suitable for an anonymous shopper.
+            var points = redemptionPoints(tenant, id(c, "id"));
             c.put(
                 "stores",
-                db.queryForList(
-                    """
-                    SELECT IF(p.share_name,t.name,CONCAT('授权门店 #',t.id)) FROM campaign_store s JOIN tenant t ON s.store_id=t.id
-                    JOIN flow_partner p ON p.dealer_id=t.id AND p.maker_id=? AND p.state='ACTIVE'
-                    WHERE s.campaign_id=? AND t.active""",
-                    String.class,
-                    tenant,
-                    c.get("id")
-                )
+                points
+                    .stream()
+                    .filter(s -> !s.isBlank())
+                    .distinct()
+                    .toList()
             );
+            c.put("availableStores", points.size());
+            if (points.isEmpty() && "OPEN".equals(c.get("status"))) c.put("status", "CLOSED");
+        }
         return rows;
+    }
+
+    private List<String> redemptionPoints(long tenant, long campaign) {
+        return db.queryForList(
+            """
+            SELECT COALESCE(NULLIF(TRIM(t.public_name),''),CONCAT('授权门店 #',t.id))
+            FROM campaign_store s JOIN tenant t ON s.store_id=t.id
+            JOIN flow_partner p ON p.dealer_id=t.id AND p.maker_id=? AND p.state='ACTIVE'
+            WHERE s.campaign_id=? AND t.kind='STORE' AND t.active ORDER BY t.id
+            """,
+            String.class,
+            tenant,
+            campaign
+        );
     }
 
     @PostMapping("/scan")
@@ -224,6 +240,7 @@ class PublicScan {
             ) >
             0
         ) throw Failure.conflict("这件商品已领过本活动的优惠券");
+        if (redemptionPoints(tenant, in.campaign).isEmpty()) throw Failure.conflict("该活动暂无可核销门店");
         String code = PrintSecrets.code(20);
         db.update(
             "INSERT INTO coupon(tenant_id,campaign_id,item_id,code,holder_hash) VALUES(?,?,?,?,?)",

@@ -29,7 +29,14 @@ class Flow extends FlowBase {
             t,
             t
         );
-        partners.removeIf(p -> !gate.allowed(a, READ, n(p, "maker_id"), 0, 0));
+        // A dealer's downstream destinations belong to the dealer. The manufacturer scope
+        // still applies to each stock item, shipment line and receipt.
+        boolean distributor = "DEALER".equals(((Map<?, ?>) result.get("tenant")).get("kind"));
+        partners.removeIf(
+            p ->
+                !(distributor && n(p, "maker_id") == t && "ACTIVE".equals(p.get("state"))) &&
+                !gate.allowed(a, READ, n(p, "maker_id"), 0, 0)
+        );
         result.put("partners", partners);
         var shops = db.queryForList("SELECT * FROM flow_shop WHERE tenant_id=? ORDER BY id", t);
         shops.removeIf(s -> !gate.allowed(a, READ, 0, 0, n(s, "id")));
@@ -55,9 +62,28 @@ class Flow extends FlowBase {
                       .stream()
                       .noneMatch(p -> n(p, "maker_id") == n(w, "tenant_id") || n(p, "dealer_id") == n(w, "tenant_id"))
         );
+        Map<Long, Long> available = new HashMap<>();
+        for (var entry : db.queryForList(
+            """
+            SELECT s.warehouse_id,s.maker_id,s.shop_id,COUNT(*) qty
+            FROM flow_stock s JOIN item i ON i.id=s.item_id
+            WHERE s.holder_id=? AND s.state='AVAILABLE'
+            AND NOT EXISTS(SELECT 1 FROM flow_recall r WHERE r.batch_id=i.batch_id AND r.active=1)
+            GROUP BY s.warehouse_id,s.maker_id,s.shop_id
+            """,
+            t
+        )) {
+            long site = n(entry, "warehouse_id");
+            if (gate.allowed(a, READ, n(entry, "maker_id"), site, scopeShop(entry, "shop_id"))) available.merge(
+                site,
+                n(entry, "qty"),
+                Long::sum
+            );
+        }
         for (var w : sites) {
             long target = n(w, "tenant_id");
             if (target == t) {
+                w.put("available", available.getOrDefault(n(w, "id"), 0L));
                 if (!gate.allowed(a, "contact.read", 0, n(w, "id"), scopeShop(w, "shop_id"))) w.remove("contact");
                 continue;
             }
@@ -99,10 +125,7 @@ class Flow extends FlowBase {
         long t = a.tenantId;
         allow(APPROVE, t, 0, 0);
         var peer = store.one("SELECT id,kind FROM tenant WHERE code=? AND active=1", input.code.strip());
-        check(
-            !"STORE".equals(store.one("SELECT kind FROM tenant WHERE id=?", t).get("kind")),
-            "门店不能邀请下级渠道"
-        );
+        check(!"STORE".equals(store.one("SELECT kind FROM tenant WHERE id=?", t).get("kind")), "门店不能邀请下级渠道");
         check(n(peer, "id") != t && !"MAKER".equals(peer.get("kind")), "请选择其他经销商或门店");
         long down = n(peer, "id");
         var existing = db.queryForList(
@@ -250,6 +273,11 @@ class Flow extends FlowBase {
             query
         );
         rows.removeIf(s -> !gate.allowed(a, READ, n(s, "maker_id"), n(s, "warehouse_id"), scopeShop(s, "shop_id")));
+        for (var row : rows)
+            row.put(
+                "writable",
+                gate.allowed(a, WRITE, n(row, "maker_id"), n(row, "warehouse_id"), scopeShop(row, "shop_id"))
+            );
         return rows;
     }
 
@@ -263,6 +291,8 @@ class Flow extends FlowBase {
             LEFT JOIN production_batch b ON b.id=i.batch_id LEFT JOIN product p ON p.id=i.product_id
             WHERE l.tenant_id=? AND l.status='ACTIVE' AND
             (l.kind<>'UNIT' OR NOT EXISTS(SELECT 1 FROM flow_stock s WHERE s.item_id=i.id))
+            AND (l.kind<>'CARTON' OR NOT EXISTS(SELECT 1 FROM flow_stock s WHERE s.carton_id=l.container_id))
+            AND (l.kind<>'PALLET' OR NOT EXISTS(SELECT 1 FROM flow_stock s WHERE s.pallet_id=l.container_id))
             AND (?='%%' OR l.token LIKE ? OR i.serial LIKE ? OR p.name LIKE ? OR b.batch_no LIKE ?)
             ORDER BY l.kind,l.id DESC LIMIT 200
             """,

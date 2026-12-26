@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { beijing } from './api'
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { ArrowDown, ArrowUp, Trash2, Smartphone, Plus } from '@lucide/vue'
 import Sortable from 'sortablejs'
@@ -43,10 +44,13 @@ const product = computed(
           : info.value.batches.find((b: Row) => String(b.id) === target.value)?.product_id === p.id,
     ) || {},
 )
-const batch = computed(()=>{
- const matches = info.value.batches.filter((b:Row)=>scope.value==='BATCH'?String(b.id)===target.value:b.product_id===product.value.id)
- return matches.find((b:Row)=>b.token)||matches[0]||{}
+const batch = computed(() => {
+  const matches = info.value.batches.filter((b: Row) =>
+    scope.value === 'BATCH' ? String(b.id) === target.value : b.product_id === product.value.id,
+  )
+  return matches.find((b: Row) => b.token) || matches[0] || {}
 })
+const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
 const example = computed(() => ({
   ...product.value,
   ...batch.value,
@@ -54,14 +58,26 @@ const example = computed(() => ({
   offers: info.value.campaigns
     .filter(
       (c: Row) =>
-        c.active && c.product_id === product.value.id && (!c.batch_id || c.batch_id === batch.value.id),
+        c.active &&
+        c.starts_on <= today &&
+        c.product_id === product.value.id &&
+        (!c.batch_id || c.batch_id === batch.value.id),
     )
     .map((c: Row) => ({
       ...c,
       stores: info.value.stores
         .filter((s: Row) => String(c.stores).split(',').includes(String(s.id)))
-        .map((s: Row) => s.name),
-      status: 'OPEN',
+        .map((s: Row) => s.publicName || '授权门店 #' + s.id),
+      availableStores: info.value.stores.filter((s: Row) =>
+        String(c.stores).split(',').includes(String(s.id)),
+      ).length,
+      status:
+        c.expires_on < today
+          ? 'EXPIRED'
+          : c.ends_on < today ||
+              !info.value.stores.some((s: Row) => String(c.stores).split(',').includes(String(s.id)))
+            ? 'CLOSED'
+            : 'OPEN',
     })),
   history: [{ event: '生产入库', time: batch.value.produced_on }],
 }))
@@ -154,10 +170,10 @@ function upload(e: Event) {
   input.value = ''
 }
 function selectScope() {
-  const first = info.value.batches.find((b:Row)=>b.token)
-  const ready = info.value.products.find((p:Row)=>p.id===first?.product_id)
-  const candidate=scope.value==='BRAND'?ready?.brand:scope.value==='PRODUCT'?ready?.id:first?.id
-  target.value=String(candidate||options.value[0]?.[0]||'')
+  const first = info.value.batches.find((b: Row) => b.token)
+  const ready = info.value.products.find((p: Row) => p.id === first?.product_id)
+  const candidate = scope.value === 'BRAND' ? ready?.brand : scope.value === 'PRODUCT' ? ready?.id : first?.id
+  target.value = String(candidate || options.value[0]?.[0] || '')
   openTarget()
 }
 function openTarget() {
@@ -232,7 +248,7 @@ onBeforeUnmount(() => sort?.destroy())
           <p class="pi-hint">批次页优先于产品页，其次使用品牌页。</p>
           <div v-for="v in versions" class="pi-list" :key="v.id">
             <div>
-              #{{ v.id }} · {{ labels[v.state] }}<small>{{ v.created_at?.replace('T', ' ') }}</small>
+              #{{ v.id }} · {{ labels[v.state] }}<small>{{ beijing(v.created_at) }}</small>
             </div>
             <button @click="run(() => use(v.id))">载入</button
             ><button class="link" v-if="edit" @click="activate(v)">
@@ -272,8 +288,20 @@ onBeforeUnmount(() => sort?.destroy())
           <h3>{{ widgets[card.type] }} · 组件设置</h3>
           <label>标题<input v-model="card.title" maxlength="60" /></label
           ><label>正文<textarea rows="4" v-model="card.text" maxlength="500" /></label>
-          <label>图片<input type="file" accept="image/png,image/jpeg,image/webp" @change="upload" /></label
-          ><button v-if="card.image" @click="card.image = ''">移除图片</button>
+          <input
+            style="display: none"
+            ref="picture"
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            @change="upload"
+          />
+          <div class="pi-row">
+            <button class="outline" @click="($refs.picture as HTMLInputElement).click()">
+              {{ card.image ? '更换图片' : '上传图片' }}
+            </button>
+            <button v-if="card.image" @click="card.image = ''">移除图片</button>
+          </div>
+          <small>JPG、PNG 或 WebP，单张不超过 500 KB</small>
           <div class="pi-row">
             <button aria-label="上移" @click="move(picked, picked - 1)"><ArrowUp /></button
             ><button aria-label="下移" @click="move(picked, picked + 1)"><ArrowDown /></button>

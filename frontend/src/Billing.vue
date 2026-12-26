@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { Download, RefreshCw, FileCheck2, Plus } from '@lucide/vue'
 import { can, type Row } from './api'
 import { benefits, state, channels, money, count, cents, get, post, timestamp, download } from './billing'
@@ -9,6 +10,7 @@ import BillingDetail from './BillingDetail.vue'
 import './billing.css'
 
 const props = defineProps<{ page: string }>()
+const route = useRoute()
 const mode = computed(() => props.page.replace(/^billing-/, ''))
 const sales = computed(() => mode.value === 'sales'),
   finance = computed(() => mode.value === 'finance')
@@ -83,6 +85,8 @@ const orderStates: Record<string, string> = {
   extra: '异常收款',
   invoice: '需开票',
   refund: '有退款待处理',
+  reviewRefund: '退款待审批',
+  processRefund: '退款待办理',
 }
 const filters = computed<Record<string, string>>(() => {
   if (tab.value === 'movements') return { UNIT: '单品', LOGISTICS: '物流码' }
@@ -98,6 +102,9 @@ const filters = computed<Record<string, string>>(() => {
     }
   return orderStates
 })
+watch(() => route.query.task, (task) => {
+  if (typeof task === 'string' && Object.hasOwn(orderStates, task) && tab.value === 'orders') status.value = task
+}, { immediate: true })
 const results = computed<Row[]>(() =>
   (stage.value?.[tab.value] || []).filter((r: Row) => {
     const key = keyword.value.trim().toLowerCase()
@@ -115,7 +122,11 @@ const results = computed<Row[]>(() =>
       case 'extra':
         return !!r.hasExcess
       case 'invoice':
-        return r.invoiceStatus === 'REQUESTED'
+        return r.invoiceStatus === 'REQUESTED' && !r.refundStatus
+      case 'reviewRefund':
+        return r.refundStatus === 'REVIEW'
+      case 'processRefund':
+        return r.refundStatus === 'PROCESSING'
       case 'refund':
         return !!r.refundStatus
       case 'matched':
@@ -309,7 +320,8 @@ function closeSale() {
               v-model="keyword"
               class="bi-search"
               aria-label="搜索"
-              :placeholder="mode === 'assets' ? '商品、订单或业务编号' : '搜索企业、订单、合同或流水号'"
+              :placeholder="mode === 'assets' ? '商品或业务编号' : tab === 'receipts' ? '企业或流水号' : '企业、订单或合同'"
+              :title="mode === 'assets' ? '按商品、订单或业务编号搜索' : '按企业、订单、合同或流水号搜索'"
             />
             <select v-model="status" aria-label="状态筛选" class="bi-select">
               <option value="">全部{{ tab === 'movements' ? '资源' : '状态' }}</option>
@@ -352,7 +364,7 @@ function closeSale() {
           </div>
         </div>
         <div v-else class="bi-table">
-          <table v-if="tab === 'orders'">
+          <table v-if="tab === 'orders'" class="bi-orders">
             <thead>
               <tr>
                 <th>订单及商品</th>
@@ -367,7 +379,7 @@ function closeSale() {
                 <td>
                   <b>{{ o.items }}</b>
                   <div v-if="finance || sales">{{ o.company }}</div>
-                  <div class="bi-dim">{{ o.orderNo }} · {{ timestamp(o.createdAt) }}</div>
+                  <div class="bi-dim bi-order-no">{{ o.orderNo }} · {{ timestamp(o.createdAt) }}</div>
                   <div v-if="o.contractNo" class="bi-dim">合同 {{ o.contractNo }}</div>
                 </td>
                 <td>{{ channels[o.channel] }}</td>
@@ -396,7 +408,7 @@ function closeSale() {
               </tr>
             </tbody>
           </table>
-          <table v-else-if="tab === 'receipts'">
+          <table v-else-if="tab === 'receipts'" class="bi-receipts">
             <thead>
               <tr>
                 <th>银行或商户流水</th>
@@ -420,7 +432,7 @@ function closeSale() {
               </tr>
             </tbody>
           </table>
-          <table v-else>
+          <table v-else class="bi-movements">
             <thead>
               <tr>
                 <th>时间与业务编号</th>

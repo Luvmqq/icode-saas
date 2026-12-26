@@ -11,7 +11,7 @@ import {
   Search,
   ShieldCheck,
 } from '@lucide/vue'
-import { api, can, notify, type Row } from './api'
+import { api, beijing, can, notify, type Row } from './api'
 import Scan from './flowScan.vue'
 import Grid from './flowTable.vue'
 
@@ -67,7 +67,7 @@ const holds = computed(
   () => current.value?.lines.filter((x: Row) => x.state === 'HOLD').map((x: Row) => x.item_id) || [],
 )
 function date(v?: string) {
-  return v?.slice(0, 16).replace('T', ' ') || '—'
+  return v ? beijing(v) : '—'
 }
 function reset() {
   codes.value = reason.value = q.value = filter.value = ''

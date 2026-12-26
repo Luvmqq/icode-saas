@@ -55,7 +55,8 @@ class Marketing {
             "stores",
             db.queryForList(
                 """
-                SELECT o.id,IF(p.share_name,o.name,CONCAT('授权门店 #',o.id)) name FROM tenant o JOIN flow_partner p ON p.dealer_id=o.id
+                SELECT o.id,COALESCE(NULLIF(TRIM(o.public_name),''),IF(p.share_name,o.name,CONCAT('授权门店 #',o.id))) name,
+                    TRIM(o.public_name) AS publicName FROM tenant o JOIN flow_partner p ON p.dealer_id=o.id
                 WHERE p.maker_id=? AND o.kind='STORE' AND o.active AND p.state='ACTIVE'""",
                 t
             ),
@@ -181,9 +182,7 @@ class Marketing {
     public Map<String, Long> create(@RequestBody @Valid Activity in) {
         var a = maker("write");
         long t = a.tenantId;
-        if (in.ends.isBefore(in.starts) || in.expires.isBefore(in.ends)) throw Failure.conflict(
-            "请检查发放和使用日期"
-        );
+        if (in.ends.isBefore(in.starts) || in.expires.isBefore(in.ends)) throw Failure.conflict("请检查发放和使用日期");
         store.one(
             "SELECT product_id FROM print_product WHERE tenant_id=? AND product_id=? AND mode IN ('INNER','SCRATCH')",
             t,
@@ -228,6 +227,36 @@ class Marketing {
             ) !=
             1
         ) throw Failure.missing();
+    }
+
+    record RedemptionPoint(@NotNull @Size(max = 90) @Pattern(regexp = "[^\\p{Cntrl}]*") String publicName) {}
+
+    private Account shopManager() {
+        Account a = gate.require("org.manage");
+        gate.require("redeem");
+        if (
+            !"STORE".equals(db.queryForObject("SELECT kind FROM tenant WHERE id=?", String.class, a.tenantId))
+        ) throw Gate.forbidden();
+        return a;
+    }
+
+    @GetMapping("/redemption-point")
+    RedemptionPoint point() {
+        var a = shopManager();
+        return new RedemptionPoint(
+            db.queryForObject("SELECT public_name FROM tenant WHERE id=?", String.class, a.tenantId)
+        );
+    }
+
+    @PutMapping("/redemption-point")
+    @Transactional
+    public RedemptionPoint updatePoint(@RequestBody @Valid RedemptionPoint input) {
+        var a = shopManager();
+        store.lockTenant(a.tenantId);
+        String name = input.publicName.strip();
+        db.update("UPDATE tenant SET public_name=? WHERE id=? AND kind='STORE'", name, a.tenantId);
+        gate.audit(a, a.tenantId, "STORE_REDEMPTION_POINT", "兑换点展示信息", name.isEmpty() ? "撤下" : "公开");
+        return new RedemptionPoint(name);
     }
 
     @GetMapping("/redemptions")

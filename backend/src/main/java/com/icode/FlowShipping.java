@@ -37,9 +37,18 @@ class FlowShipping extends FlowBase {
             a.tenantId
         );
         var records = new LinkedHashMap<Long, Map<String, Object>>();
+        var restricted = new HashSet<Long>();
         for (var r : rows) {
-            if (!visible(a, r, READ)) continue;
+            boolean receive = "TRANSIT".equals(r.get("line_state")) && inbound;
+            boolean visibleLine = visible(a, r, READ);
+            boolean writable =
+                visibleLine &&
+                n(r, "receiver_id") == a.tenantId &&
+                gate.allowed(a, WRITE, n(r, "maker_id"), n(r, "destination_id"), scopeShop(r, "to_shop"));
+            if (receive && !writable) restricted.add(n(r, "id"));
+            if (!visibleLine) continue;
             var rec = records.computeIfAbsent(n(r, "id"), id -> new LinkedHashMap<>(r));
+            if (receive && writable) rec.put("canReceive", true);
             String key = str(r, "line_state");
             rec.put(key, n(rec, key) + n(r, "quantity"));
             rec.put("total", n(rec, "total") + n(r, "quantity"));
@@ -56,6 +65,10 @@ class FlowShipping extends FlowBase {
                             ? "EXCEPTION"
                             : "DONE";
             r.put("state", state);
+            if (inbound) {
+                r.putIfAbsent("canReceive", false);
+                r.put("scanRequired", restricted.contains(n(r, "id")));
+            }
             r.remove("line_state");
             r.remove("quantity");
         }
@@ -85,6 +98,13 @@ class FlowShipping extends FlowBase {
         );
         rows.removeIf(r -> !visible(a, r, READ));
         if (rows.isEmpty()) throw Failure.missing();
+        for (var row : rows)
+            row.put(
+                "canReceive",
+                "TRANSIT".equals(row.get("state")) &&
+                    n(row, "receiver_id") == a.tenantId &&
+                    gate.allowed(a, WRITE, n(row, "maker_id"), n(row, "destination_id"), scopeShop(row, "to_shop"))
+            );
         return rows;
     }
 

@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
+import { RefreshCw } from '@lucide/vue'
 import { api, notify, type Row } from './api'
 defineProps<{ page: string }>()
 const url = '/v2/portal/operations'
+const loaded = ref(false)
 const state = ref<Row>({ minutes: 1440, notice: '' }),
   error = ref(''),
   busy = ref(false)
@@ -24,7 +26,13 @@ async function run(save = false) {
       await api(url, 'PUT', { notice, minutes })
       notify('已更新平台设置')
     }
-    state.value = await api(url)
+    const current = await api(url)
+    if (loaded.value && !save) {
+      current.notice = state.value.notice
+      current.minutes = state.value.minutes
+    }
+    state.value = current
+    loaded.value = true
   } catch (e) {
     error.value = (e as Error).message
   } finally {
@@ -38,7 +46,10 @@ onMounted(() => run())
     <div v-if="error" class="error">{{ error }}</div>
     <div class="pi-grid">
       <div class="pi-card">
-        <h3>运行状态</h3>
+        <div class="pi-list">
+          <h3>运行状态</h3>
+          <button class="outline" :disabled="busy" @click="run()"><RefreshCw />刷新状态</button>
+        </div>
         <div class="pi-list">
           <div>后台任务服务</div>
           <span class="tag" :class="{ ok: state.online }">{{ state.online ? '在线' : '等待心跳' }}</span>
@@ -59,17 +70,18 @@ onMounted(() => run())
       <form class="pi-card" @submit.prevent="run(true)">
         <h3>平台设置</h3>
         <label
-          >工作台公告<input v-model.trim="state.notice" maxlength="180" placeholder="留空关闭公告"
+          >工作台公告<input :disabled="!loaded || busy" v-model.trim="state.notice" maxlength="180" placeholder="留空关闭公告"
         /></label>
         <label
           >单次支持授权最长时间（分钟）<input
+            :disabled="!loaded || busy"
             v-model.number="state.minutes"
             type="number"
             min="1"
             max="1440"
             required
         /></label>
-        <button class="primary" :disabled="busy">保存设置</button>
+        <button class="primary" :disabled="!loaded || busy">保存设置</button>
       </form>
     </div>
     <div class="pi-card">

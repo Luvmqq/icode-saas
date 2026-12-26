@@ -299,3 +299,70 @@ body:has(.billing.bill-dialog[open]) {
     flex-basis: 190px;
   }
 }
+
+/* On a phone each transaction keeps its state and action next to its own amount. */
+@media (max-width: 720px) {
+  .billing .bi-table {
+    border: none;
+    overflow: visible;
+    box-shadow: none;
+  }
+  .billing .bi-table table,
+  .billing .bi-table tbody {
+    position: relative;
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  .billing .bi-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .billing .bi-table tr {
+    display: grid;
+    align-items: center;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px 12px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 15px;
+  }
+  .billing .bi-table tr + tr { margin-top: 12px; }
+  .billing .bi-table td,
+  .billing .bi-table td:first-child {
+    display: block;
+    min-width: 0;
+    max-width: none;
+    border: 0;
+    padding: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .billing .bi-table td:first-child {
+    grid-column: 1 / -1;
+    line-height: 1.65;
+  }
+  .billing .bi-table .bi-order-no { font-size: 12px; }
+  .billing .bi-table .bi-orders td:nth-child(3),
+  .billing .bi-table .bi-receipts td:nth-child(3) {
+    text-align: right;
+    font-size: 16px;
+  }
+  .billing .bi-table :is(.bi-orders, .bi-receipts) td:last-child {
+    justify-self: end;
+  }
+  .billing .bi-table .bi-receipts td:nth-child(4)::before { content: '核对时间 '; }
+  .billing .bi-table .bi-movements td:nth-child(4)::before { content: '入账变动 '; }
+  .billing .bi-table .bi-movements td:nth-child(5)::before { content: '预占变动 '; }
+  .billing .bi-table .bi-movements td:nth-child(6)::before { content: '消耗变动 '; }
+  .billing .bi-table .bi-movements td:nth-child(7)::before { content: '结余 '; }
+  .billing.bill-dialog .bi-table td:nth-child(2)::before { content: '账单金额 '; }
+  .billing.bill-dialog .bi-table td:nth-child(3)::before { content: '系统金额 '; }
+  .billing .bi-table td::before {
+    font-size: 12px;
+    color: var(--muted);
+  }
+}

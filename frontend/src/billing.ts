@@ -67,6 +67,7 @@ export const timestamp = (value?: string) =>
   value
     ? new Date(/(Z|[+-]\d\d:\d\d)$/.test(value) ? value : value + 'Z').toLocaleString('zh-CN', {
         hour12: false,
+        timeZone: 'Asia/Shanghai',
         year: 'numeric',
         month: '2-digit',
         day: '2-digit',

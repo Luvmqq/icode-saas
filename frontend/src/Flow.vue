@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Box,
   Check,
+  ChevronDown,
   Copy,
   MapPin,
   RefreshCw,
@@ -13,7 +14,7 @@ import {
   TriangleAlert,
   X,
 } from '@lucide/vue'
-import { api, me, can, notify, type Row } from './api'
+import { api, beijing, me, can, notify, type Row } from './api'
 import Grid from './flowTable.vue'
 import Scan from './flowScan.vue'
 const props = defineProps<{ page: string }>()
@@ -31,6 +32,9 @@ const init = () => ({
 })
 const ctx = ref(init())
 const mine = computed(() => ctx.value.warehouses.filter((w) => w.tenant_id === my.value))
+const defaultWarehouse = computed(
+  () => [...mine.value].sort((a, b) => (b.available || 0) - (a.available || 0))[0]?.id || 0,
+)
 const customers = computed(() =>
   ctx.value.partners.filter((p) => p.maker_id === my.value && p.state === 'ACTIVE'),
 )
@@ -74,6 +78,89 @@ const form = reactive({
   hours: 24,
   policy: 'APPROVE',
 })
+const shipModes = computed(() => {
+  const upstream = ctx.value.partners.some(
+    (p) => p.dealer_id === my.value && ['ACTIVE', 'ENDED'].includes(p.state),
+  )
+  return [
+    customers.value.length ? 'SHIP' : '',
+    upstream ? 'RETURN' : '',
+    mine.value.length > 1 ? 'TRANSFER' : '',
+  ].filter(Boolean)
+})
+const packingModes = computed<Record<string, string>>(
+  () =>
+    ({
+      pack: '装箱 / 组托',
+      unpack: '拆箱 / 拆托',
+      ...(ctx.value.tenant.kind === 'MAKER' ? { inbound: '生产入库' } : {}),
+    }) as Record<string, string>,
+)
+const recordFilter = ref('')
+const shipList = computed(() =>
+  lists.value.filter((s) => !recordFilter.value || s.state === recordFilter.value),
+)
+const traceBatches = computed(() => {
+  const groups = new Map<string, Row>()
+  for (const row of [...items.value].reverse()) {
+    const key = row.manufacturer + '-' + row.batch_no + '-' + row.name
+    if (!groups.has(key)) groups.set(key, row)
+  }
+  return [...groups.values()].slice(0, 8)
+})
+function traceSearch(value: string) {
+  term.value = value
+  query()
+}
+function setWarehouse() {
+  parent.value = codes.value = note.value = ''
+  query()
+}
+function selectStock(row: Row, column: string, token: string) {
+  if (!write.value || row.writable === false) {
+    copy(token)
+    return
+  }
+  if (!warehouse.value) {
+    warehouse.value = row.warehouse_id
+    query()
+  }
+  if (row.warehouse_id !== warehouse.value) {
+    notify('请选择同一仓库的标签')
+    return
+  }
+  if (props.page === 'packing' && mode.value === 'inbound') {
+    notify('该商品已入库，请选用待入库单品')
+    return
+  }
+  if (
+    row.state !== 'AVAILABLE' &&
+    !(row.state === 'CHECK' && (mode.value === 'unpack' || shipMode.value === 'RETURN'))
+  ) {
+    notify('当前商品' + text(row.state) + '，不能加入清单')
+    return
+  }
+  if (row.recalled && mode.value !== 'unpack' && shipMode.value !== 'RETURN') {
+    notify('该批次正在召回，仅可拆包或退回供货方')
+    return
+  }
+  if (column === 'token' && row.pallet && props.page === 'stock') {
+    notify('该单品仍在托盘中，请先拆托')
+    return
+  }
+  add(token)
+}
+function shipmentLabel(line: Row, column: string, value: string) {
+  if (props.page !== 'receiving' || !write.value || line.canReceive === false || line.state !== 'TRANSIT') {
+    copy(value)
+    return
+  }
+  if (column !== 'token' && (receiveMode.value !== 'RECEIVED' || selected.value?.scanRequired)) {
+    notify('请逐件选择有验收权限的单品')
+    return
+  }
+  add(value)
+}
 const destinations = computed(() =>
   ctx.value.warehouses.filter((w) => {
     if (shipMode.value === 'TRANSFER') return w.tenant_id === my.value && w.id !== warehouse.value
@@ -163,7 +250,7 @@ function text(key: string) {
   return tags[key] || key || '—'
 }
 function date(v: string) {
-  return v ? v.slice(0, 16).replace('T', ' ') : '—'
+  return v ? beijing(v) : '—'
 }
 function count(value: string) {
   return [...new Set(value.split(/[\s,，；;]+/).filter(Boolean))].length
@@ -192,8 +279,10 @@ async function load(restore = false) {
     const c = await api<ReturnType<typeof init>>(base + '/context')
     if (version !== id) return
     ctx.value = c
+    if (p === 'shipping' && !shipModes.value.includes(shipMode.value))
+      shipMode.value = shipModes.value[0] || 'SHIP'
     if (!restore || (warehouse.value && !mine.value.some((w) => w.id === warehouse.value)))
-      warehouse.value = p === 'stock' ? 0 : mine.value[0]?.id || 0
+      warehouse.value = p === 'stock' ? 0 : defaultWarehouse.value
     if (!restore) {
       form.batchId = c.batches[0]?.id || 0
       form.dealerId = customers.value[0]?.dealer_id || 0
@@ -228,10 +317,22 @@ async function load(restore = false) {
       lists.value = rows
     }
     if (p === 'regions') {
-      const data = await api(base + '/regions')
+      const [data, arrivals] = await Promise.all([
+        api(base + '/regions'),
+        c.tenant.kind === 'STORE' ? get('/shipments?inbound=true') : Promise.resolve([]),
+      ])
       if (version !== id) return
+      lists.value = arrivals
+        .filter((s) => s.receiver_id === my.value && s.kind === 'SHIP')
+        .slice(0, 20)
+        .map((s) => ({ ...s, warehouseName: mine.value.find((w) => w.id === s.destination_id)?.name || '—' }))
       policies.value = data.policies
       warnings.value = data.warnings
+    }
+    if (p === 'tracking' && !term.value) {
+      const recent = await get('/stock')
+      if (version !== id) return
+      items.value = recent
     }
     if (p === 'tracking' && term.value) {
       const data = await api(base + '/trace?q=' + encodeURIComponent(term.value) + '&after=' + after.value)
@@ -252,6 +353,7 @@ watch(
     labels.value = []
     selected.value = undefined
     answer.value = undefined
+    recordFilter.value = ''
     trace.value = {}
     codes.value = parent.value = note.value = term.value = stateFilter.value = ''
     target.value = after.value = 0
@@ -337,6 +439,10 @@ async function detail(row: Row) {
 }
 function receive() {
   if (!selected.value) return
+  if (!codes.value.trim() && selected.value.scanRequired) {
+    notify('仅可验收部分单品，请选择对应标签')
+    return
+  }
   if (!codes.value.trim() && !confirm('确认签收本单内全部剩余商品？')) return
   send(
     '/shipments/' + selected.value.id + '/receive',
@@ -502,9 +608,11 @@ function recall(id: number) {
     <template v-if="['packing', 'shipping', 'stock'].includes(page)">
       <div class="f-bar">
         <label
-          >操作仓库<select v-model.number="warehouse" @change="query()">
+          >操作仓库<select v-model.number="warehouse" @change="setWarehouse">
             <option v-if="page === 'stock'" :value="0">全部仓库</option>
-            <option v-for="w in mine" :key="w.id" :value="w.id">{{ w.name }} · {{ w.region }}</option>
+            <option v-for="w in mine" :key="w.id" :value="w.id">
+              {{ w.name }} · {{ w.region }}{{ w.available == null ? '' : ' · 可售 ' + w.available + ' 件' }}
+            </option>
           </select></label
         >
         <label
@@ -539,20 +647,30 @@ function recall(id: number) {
       <div v-if="write && !selected" class="f-board">
         <div class="f-switch" v-if="page === 'packing'">
           <button
-            v-for="(title, id) in { pack: '装箱 / 组托', unpack: '拆箱 / 拆托', inbound: '生产入库' }"
+            v-for="(title, id) in packingModes"
             :key="id"
             :class="{ sel: mode === id }"
-            @click="() => { mode = id; parent = codes = '' }"
+            @click="
+              () => {
+                mode = id
+                parent = codes = ''
+              }
+            "
           >
             {{ title }}
           </button>
         </div>
         <div class="f-switch" v-if="page === 'shipping'">
           <button
-            v-for="k in ['SHIP', 'TRANSFER', 'RETURN']"
+            v-for="k in shipModes"
             :key="k"
             :class="{ sel: shipMode === k }"
-            @click="shipMode = k"
+            @click="
+              () => {
+                shipMode = k
+                codes = note = ''
+              }
+            "
           >
             {{ text(k) }}
           </button>
@@ -582,10 +700,26 @@ function recall(id: number) {
           {{ count(codes) }} 个标签<Scan v-model="codes" multiple
         /></label>
         <div class="f-bar">
-          <button v-if="page === 'shipping'" class="primary" :disabled="busy || !codes" @click="dispatch">
+          <button
+            v-if="page === 'shipping'"
+            class="primary"
+            :disabled="busy || !codes || !target || !warehouse"
+            @click="dispatch"
+          >
             <Truck />确认{{ text(shipMode) }}
           </button>
-          <button v-else class="primary" :disabled="busy || !warehouse || !codes" @click="move">
+          <button
+            v-else
+            class="primary"
+            :disabled="
+              busy ||
+              !warehouse ||
+              !codes ||
+              (page === 'stock' && !note) ||
+              (page === 'packing' && mode !== 'inbound' && !parent)
+            "
+            @click="move"
+          >
             <Box />{{
               page === 'stock'
                 ? '登记售出'
@@ -597,15 +731,15 @@ function recall(id: number) {
             }}
           </button>
           <button v-if="codes" @click="codes = ''">清空</button>
-          <small v-if="page === 'stock'">先选操作仓库，登记后扣减本仓可售库存。</small>
+          <small v-if="page === 'stock'">点击单品码可自动选择所在仓库，登记后扣减本仓可售库存。</small>
           <small v-if="page === 'packing'">仅同厂可装箱。不同厂家整箱可共托。</small>
         </div>
       </div>
-      <template v-if="page === 'packing'">
-        <h3>已交付标签</h3>
-        <div v-if="labels.length" class="f-pool">
+      <template v-if="page === 'packing' && write && mode !== 'unpack'">
+        <h3>{{ mode === 'inbound' ? '待入库单品' : '可用外包装' }}</h3>
+        <div v-if="labels.some((l) => (l.kind === 'UNIT') === (mode === 'inbound'))" class="f-pool">
           <button
-            v-for="l in labels"
+            v-for="l in labels.filter((l) => (l.kind === 'UNIT') === (mode === 'inbound'))"
             :key="l.token"
             @click="l.kind === 'UNIT' ? add(l.token) : (parent = l.token)"
           >
@@ -620,7 +754,7 @@ function recall(id: number) {
       <template v-if="page !== 'shipping' || (!selected && write)">
         <div class="f-bar">
           <h3>库存明细</h3>
-          <small>点击标签码填入操作清单</small>
+          <small>{{ write ? '点击可操作的标签码填入清单' : '点击标签码复制' }}</small>
         </div>
         <Grid
           :rows="items"
@@ -643,7 +777,7 @@ function recall(id: number) {
               v-else-if="['token', 'carton', 'pallet'].includes(column) && value"
               class="f-code"
               :title="value"
-              @click="add(value)"
+              @click="selectStock(item, column, value)"
             >
               {{ value.slice(-9) }}
             </button>
@@ -655,8 +789,13 @@ function recall(id: number) {
           <template #tools="{ item }">
             <button title="复制单品码" @click="copy(item.token)"><Copy /></button>
             <button
-              v-if="page === 'packing' && item.carton"
-              @click="() => { parent = item.pallet || item.carton; mode = 'unpack' }"
+              v-if="page === 'packing' && write && item.writable !== false && item.carton"
+              @click="
+                () => {
+                  parent = item.pallet || item.carton
+                  mode = 'unpack'
+                }
+              "
             >
               选作外包装
             </button>
@@ -666,7 +805,12 @@ function recall(id: number) {
           <button v-if="after" @click="query">返回首页</button
           ><button
             v-if="items.length === 500"
-            @click="() => { after = items.at(-1)!.item_id; load(true) }"
+            @click="
+              () => {
+                after = items.at(-1)!.item_id
+                load(true)
+              }
+            "
           >
             下一页
           </button>
@@ -681,19 +825,29 @@ function recall(id: number) {
           <span class="f-tag">{{ text(selected.kind) }}</span
           ><button
             class="f-end"
-            @click="() => { selected = undefined; codes = note = '' }"
+            @click="
+              () => {
+                selected = undefined
+                codes = note = ''
+              }
+            "
           >
             <X />关闭
           </button>
         </div>
         <p>{{ selected.sender }} → {{ selected.receiver }} · {{ selected.destination }}</p>
-        <template v-if="page === 'receiving' && write && selected.TRANSIT">
+        <template v-if="page === 'receiving' && write && selected.TRANSIT && selected.canReceive !== false">
           <div class="f-switch">
             <button
               v-for="k in ['RECEIVED', 'CHECK', 'REFUSED', 'SHORT']"
               :key="k"
               :class="{ sel: receiveMode === k }"
-              @click="() => { receiveMode = k; codes = '' }"
+              @click="
+                () => {
+                  receiveMode = k
+                  codes = ''
+                }
+              "
             >
               {{ text(k) }}
             </button>
@@ -705,7 +859,9 @@ function recall(id: number) {
               multiple
               :placeholder="
                 receiveMode === 'RECEIVED'
-                  ? '留空签收所有待收商品，或扫描部分标签'
+                  ? selected.scanRequired
+                    ? '请扫描或选择有验收权限的单品'
+                    : '留空签收所有待收商品，或扫描部分标签'
                   : '请从原单清单中选择或扫描单品码'
               "
           /></label>
@@ -715,13 +871,21 @@ function recall(id: number) {
           <div class="f-bar">
             <button
               class="primary"
-              :disabled="busy || (receiveMode !== 'RECEIVED' && (!codes || !note))"
+              :disabled="
+                busy ||
+                (selected.scanRequired && !codes.trim()) ||
+                (receiveMode !== 'RECEIVED' && (!codes || !note))
+              "
               @click="receive"
             >
               <Check />确认{{ text(receiveMode) }}
             </button>
             <button v-if="codes" @click="codes = ''">清空</button>
-            <small>先登记异常，再签收余下正常商品。</small>
+            <small>{{
+              selected.scanRequired
+                ? '本单包含只读明细，请逐件选择可验收商品。'
+                : '先登记异常，再签收余下正常商品。'
+            }}</small>
           </div>
         </template>
         <Grid
@@ -742,21 +906,35 @@ function recall(id: number) {
               v-else-if="['token', 'carton', 'pallet'].includes(column) && value"
               class="f-code"
               :title="value"
-              @click="page === 'receiving' ? add(value) : copy(value)"
+              @click="shipmentLabel(item, column, value)"
             >
               {{ value.slice(-9) }}
             </button>
             <span v-else
-              >{{ value || '—' }}<small v-if="column === 'name'">{{ item.serial }}</small></span
+              >{{ value || '—'
+              }}<small v-if="column === 'name'"
+                >{{ item.serial
+                }}{{
+                  page === 'receiving' && item.canReceive === false && item.state === 'TRANSIT'
+                    ? ' · 只读'
+                    : ''
+                }}</small
+              ></span
             >
           </template>
         </Grid>
       </div>
       <div class="f-bar">
         <h3>{{ page === 'shipping' ? '发货记录' : '收货清单' }}</h3>
-        <button class="f-end" aria-label="刷新" @click="load(true)"><RefreshCw /></button>
+        <select class="f-end" aria-label="单据状态" v-model="recordFilter">
+          <option value="">全部状态</option>
+          <option v-for="v of ['TRANSIT', 'HELD', 'EXCEPTION', 'DONE', 'CANCELLED']" :key="v" :value="v">
+            {{ text(v) }}
+          </option>
+        </select>
+        <button aria-label="刷新" @click="load(true)"><RefreshCw /></button>
       </div>
-      <Grid :rows="lists" :columns="shipmentColumns" empty="当前没有物流单据">
+      <Grid :rows="shipList" :columns="shipmentColumns" empty="当前没有物流单据">
         <template #cell="{ column, value }">
           <span v-if="column === 'state'" class="f-tag">{{ text(value) }}</span>
           <span v-else-if="column === 'kind'">{{ text(value) }}</span>
@@ -765,7 +943,7 @@ function recall(id: number) {
         </template>
         <template #tools="{ item }">
           <button @click="detail(item)">
-            {{ page === 'receiving' && item.TRANSIT && write ? '验收' : '明细' }}
+            {{ page === 'receiving' && item.TRANSIT && write && item.canReceive !== false ? '验收' : '明细' }}
           </button>
           <template v-if="page === 'shipping' && item.HELD && write">
             <button @click="send('/shipments/' + item.id + '/release', {}, '已发货')">放行</button>
@@ -817,42 +995,90 @@ function recall(id: number) {
         ><button
           v-if="trace.next"
           class="secondary"
-          @click="() => { after = trace.next; load(true) }"
+          @click="
+            () => {
+              after = trace.next
+              load(true)
+            }
+          "
         >
           下一页
         </button>
       </p>
-      <details class="f-board" v-for="(item, index) in trace.items" :key="item.id" :open="index === 0">
+      <details
+        class="f-board f-trace"
+        v-for="(item, index) in trace.items"
+        :key="item.id"
+        :open="index === 0"
+      >
         <summary>
-          <Box /> {{ item.name }} · {{ item.serial }}<span v-if="!item.current" class="f-tag">已拆分</span
-          ><span class="f-tag" :class="{ warn: item.recalled }">{{
-            text(item.recalled ? 'RECALL' : item.state || item.status)
-          }}</span>
+          <span class="f-trace-box"><Box /></span>
+          <span class="f-trace-id">
+            <span class="f-trace-title">
+              <strong>{{ item.name }}</strong>
+              <span v-if="!item.current" class="f-tag">已拆分</span>
+              <span
+                class="f-tag"
+                :class="{ warn: item.recalled, available: !item.recalled && item.state === 'AVAILABLE' }"
+                >{{ text(item.recalled ? 'RECALL' : item.state || item.status) }}</span
+              >
+            </span>
+            <small>单品序号 {{ item.serial }}</small>
+          </span>
+          <ChevronDown class="f-chevron" />
         </summary>
-        <div class="f-facts">
-          <div><small>生产批次</small>{{ item.batch_no }}</div>
-          <div><small>生产日期</small>{{ item.produced_on }}</div>
-          <div><small>产地</small>{{ item.origin || '—' }}</div>
-          <div><small>质检</small>{{ item.quality || '—' }}</div>
-          <div v-if="item.region"><small>当前区域</small>{{ item.region }}</div>
-          <div v-if="item.shop_id">
-            <small>门店</small>{{ item.shop_name || '门店 #' + item.shop_id }} {{ item.contact }}
+        <div class="f-trace-body">
+          <div class="f-facts">
+            <div><small>生产批次</small>{{ item.batch_no }}</div>
+            <div><small>生产日期</small>{{ item.produced_on }}</div>
+            <div><small>产地</small>{{ item.origin || '—' }}</div>
+            <div><small>质检</small>{{ item.quality || '—' }}</div>
+            <div v-if="item.region"><small>当前区域</small>{{ item.region }}</div>
+            <div v-if="item.shop_id">
+              <small>门店</small>{{ item.shop_name || '门店 #' + item.shop_id }} {{ item.contact }}
+            </div>
+            <div v-if="item.carton"><small>当前箱码</small>{{ item.carton }}</div>
+            <div v-if="item.pallet"><small>当前托盘码</small>{{ item.pallet }}</div>
           </div>
-          <div v-if="item.carton"><small>当前箱码</small>{{ item.carton }}</div>
-          <div v-if="item.pallet"><small>当前托盘码</small>{{ item.pallet }}</div>
-        </div>
-        <div class="f-history" v-for="e in item.events" :key="e.id">
-          <span></span>
-          <div>
-            <strong>{{ e.event_name }}</strong> {{ e.region }}
-            <small
-              >{{ date(e.created_at) }} {{ e.shipment_id ? '· 单据 #' + e.shipment_id : '' }}
-              {{ e.note }}</small
-            >
+          <div class="f-timeline">
+            <h4>
+              流转记录 <small>共 {{ item.events.length }} 条</small>
+            </h4>
+            <div v-for="e in item.events" :key="e.id" class="f-history">
+              <span></span>
+              <div>
+                <strong>{{ e.event_name }}</strong> {{ e.region }}
+                <small>{{ date(e.created_at) }} {{ e.shipment_id ? '· 单据 #' + e.shipment_id : '' }}</small>
+                <small v-if="e.note">{{ e.note }}</small>
+              </div>
+            </div>
+            <small v-if="!item.events.length">暂无流转记录</small>
           </div>
         </div>
       </details>
-      <div v-if="!trace.items && !error" class="f-tip">
+      <div v-if="traceBatches.length" class="f-board">
+        <div class="f-bar">
+          <h3>库存批次</h3>
+          <small>点击批次查看流向，或按单品追踪。</small>
+        </div>
+        <Grid
+          :rows="traceBatches"
+          :columns="{ name: '商品', manufacturer: '厂家', batch_no: '生产批次', serial: '单品序号' }"
+        >
+          <template #cell="{ item, column, value }">
+            <button class="f-code" v-if="column === 'batch_no'" @click="traceSearch(item.batch_no)">
+              {{ value }}
+            </button>
+            <span v-else>{{ value }}</span>
+          </template>
+          <template #tools="{ item }">
+            <button @click="traceSearch(item.serial)">查单品</button>
+            <button v-if="item.carton" @click="traceSearch(item.carton)">查整箱</button>
+            <button v-if="item.pallet" @click="traceSearch(item.pallet)">查整托</button>
+          </template>
+        </Grid>
+      </div>
+      <div v-if="!trace.items && !error && !traceBatches.length" class="f-tip">
         <MapPin />扫码或使用商品序号查询包装关系与历史流向。
       </div>
     </template>
@@ -899,14 +1125,21 @@ function recall(id: number) {
           name: '商品',
           manufacturer: '厂家',
           batch_no: '生产批次',
+          affected: '涉及件数',
           notice: '召回公告',
           contact: '联系方式',
           active: '状态',
           created_at: '发起时间',
         }"
       >
-        <template #cell="{ column, value }">
-          <span v-if="column === 'active'" class="f-tag" :class="{ warn: value }">{{
+        <template #cell="{ item, column, value }">
+          <span v-if="column === 'affected'"
+            >{{ value ?? '—'
+            }}<small v-if="item.sold || item.transit"
+              >已售 {{ item.sold }} · 在途 {{ item.transit }}</small
+            ></span
+          >
+          <span v-else-if="column === 'active'" class="f-tag" :class="{ warn: value }">{{
             value ? '召回中' : '已解除'
           }}</span>
           <span v-else-if="column === 'created_at'">{{ date(value) }}</span>
@@ -977,49 +1210,83 @@ function recall(id: number) {
         </div>
         <small>相同渠道商和产品重新保存后启用新版本。产品专属规则优先。</small>
       </form>
-      <h3>生效规则</h3>
-      <Grid
-        :rows="policies"
-        :columns="{
-          dealer: '渠道商',
-          product: '产品',
-          region: '允许区域',
-          mode: '跨区处理',
-          threshold_n: '预警件数',
-          hours_n: '时段（小时）',
-        }"
-      >
-        <template #cell="{ column, value }">{{
-          column === 'mode' ? text(value) : value || '全部产品'
-        }}</template>
-      </Grid>
-      <h3>跨区审批与核查</h3>
-      <Grid
-        :rows="warnings"
-        :columns="{
-          dealer: '渠道商',
-          shipment_id: '来源',
-          region: '出现地区',
-          affected: '影响件数',
-          state: '状态',
-          result: '处理意见',
-        }"
-        empty="暂无跨区异常"
-      >
-        <template #cell="{ column, value }">
-          <span v-if="column === 'state'" class="f-tag">{{ text(value) }}</span>
-          <span v-else-if="column === 'shipment_id'">{{ value ? '发货单 #' + value : '扫码监测' }}</span>
-          <span v-else class="f-wrap">{{ value || '—' }}</span>
-        </template>
-        <template #tools="{ item }"
-          ><button
-            v-if="approve && item.maker_id === my && ['PENDING', 'OPEN'].includes(item.state)"
-            @click="choose(item)"
-          >
-            {{ item.state === 'PENDING' ? '审批' : '调查' }}
-          </button></template
+      <template v-if="ctx.tenant.kind === 'STORE'">
+        <h3>本店收货区域</h3>
+        <Grid
+          :rows="mine"
+          :columns="{ name: '收货仓库', region: '收货区域', available: '可售件数' }"
+          empty="请先在仓库与门店中登记收货仓库"
+        />
+        <h3>上游合作范围</h3>
+        <Grid
+          :rows="ctx.partners.filter((p) => p.dealer_id === my)"
+          :columns="{ upstream: '供货方', region: '约定销售区域', state: '合作状态' }"
+          empty="尚未建立上游合作"
         >
-      </Grid>
+          <template #cell="{ column, value }">{{ column === 'state' ? text(value) : value }}</template>
+        </Grid>
+        <h3>近期配送区域</h3>
+        <Grid
+          :rows="lists"
+          :columns="{
+            id: '单号',
+            sender: '供货方',
+            warehouseName: '目的仓库',
+            destination: '目的地区',
+            total: '件数',
+            state: '状态',
+          }"
+          empty="没有配送到本店的单据"
+        >
+          <template #cell="{ column, value }">{{ column === 'state' ? text(value) : value }}</template>
+        </Grid>
+        <p class="f-tip">跨区发运由供货方申请、厂家审批。到货后请核对目的仓库与实收商品。</p>
+      </template>
+      <template v-if="ctx.tenant.kind !== 'STORE' || policies.length || warnings.length">
+        <h3>生效规则</h3>
+        <Grid
+          :rows="policies"
+          :columns="{
+            dealer: '渠道商',
+            product: '产品',
+            region: '允许区域',
+            mode: '跨区处理',
+            threshold_n: '预警件数',
+            hours_n: '时段（小时）',
+          }"
+        >
+          <template #cell="{ column, value }">{{
+            column === 'mode' ? text(value) : value || '全部产品'
+          }}</template>
+        </Grid>
+        <h3>跨区审批与核查</h3>
+        <Grid
+          :rows="warnings"
+          :columns="{
+            dealer: '渠道商',
+            shipment_id: '来源',
+            region: '出现地区',
+            affected: '影响件数',
+            state: '状态',
+            result: '处理意见',
+          }"
+          empty="暂无跨区异常"
+        >
+          <template #cell="{ column, value }">
+            <span v-if="column === 'state'" class="f-tag">{{ text(value) }}</span>
+            <span v-else-if="column === 'shipment_id'">{{ value ? '发货单 #' + value : '扫码监测' }}</span>
+            <span v-else class="f-wrap">{{ value || '—' }}</span>
+          </template>
+          <template #tools="{ item }"
+            ><button
+              v-if="approve && item.maker_id === my && ['PENDING', 'OPEN'].includes(item.state)"
+              @click="choose(item)"
+            >
+              {{ item.state === 'PENDING' ? '审批' : '调查' }}
+            </button></template
+          >
+        </Grid>
+      </template>
     </template>
     <div v-if="answer" class="f-mask" @click.self="answer = undefined">
       <form
@@ -1076,6 +1343,12 @@ function recall(id: number) {
   margin: 0;
   flex: 1;
   min-width: min(155px, 100%);
+  font-size: 13px;
+}
+.flow-pane select.f-end {
+  width: auto;
+  max-width: 160px;
+  padding: 8px 11px;
   font-size: 13px;
 }
 .flow-pane .checkbox {
@@ -1192,7 +1465,12 @@ function recall(id: number) {
   padding: 3px 9px;
   border-radius: 7px;
 }
-.f-code {
+.flow-pane button.f-code {
+  display: block;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
   font:
     12px/1.4 ui-monospace,
     Consolas,
@@ -1208,31 +1486,144 @@ function recall(id: number) {
   max-width: 240px;
   overflow-wrap: anywhere;
 }
-.f-facts {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  font-size: 13px;
+.flow-pane details.f-trace {
+  display: block;
+  padding: 0;
   overflow-wrap: anywhere;
-  margin: 15px 0;
 }
-.f-history {
+.f-trace summary {
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 16px 20px;
+}
+.f-trace-id {
+  min-width: 0;
+  flex: 1;
+}
+.f-trace-title {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin: 10px 0;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 16px;
 }
-.f-history > span {
-  width: 9px;
-  height: 9px;
-  background: var(--good);
-  border-radius: 50%;
+.f-trace-title strong {
+  font-weight: 600;
 }
-.f-board summary {
+.f-trace-id small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.f-tag.available {
+  color: var(--good);
+  background: var(--green);
+}
+.f-trace-box {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: var(--side);
+}
+.f-trace summary .f-trace-box svg {
+  width: 20px;
+  transform: none;
+}
+.f-trace summary .f-chevron {
+  width: 18px;
+  flex: none;
+  color: var(--muted);
+}
+.f-trace-body {
+  border-top: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  align-items: start;
+  gap: 24px;
+  padding: 20px;
+}
+.f-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 14px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.f-facts small,
+.f-history small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.f-timeline {
+  padding-left: 24px;
+  border-left: 1px solid var(--line);
+}
+.f-timeline h4 {
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-wrap: wrap;
+  margin: 0 0 16px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.f-timeline h4 small {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.f-history {
+  font-size: 13px;
+  position: relative;
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  line-height: 1.6;
+}
+.f-history:not(:last-child) {
+  padding-bottom: 14px;
+}
+.f-history:not(:last-child)::before {
+  content: '';
+  width: 1px;
+  background: var(--edge);
+  position: absolute;
+  top: 14px;
+  bottom: -5px;
+  left: 4px;
+}
+.f-history > span {
+  margin-top: 6px;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid var(--edge);
+  background: var(--paper);
+}
+.f-history:last-child > span {
+  background: var(--good);
+  border-color: var(--good);
+}
+@media (max-width: 1040px) {
+  .f-trace-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding: 16px;
+  }
+  .f-trace summary {
+    padding: 14px;
+    gap: 10px;
+  }
+  .f-timeline {
+    border-left: 0;
+    padding-left: 0;
+    border-top: 1px solid var(--line);
+    padding-top: 16px;
+  }
 }
 .f-mask {
   position: fixed;

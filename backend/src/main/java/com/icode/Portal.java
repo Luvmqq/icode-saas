@@ -42,7 +42,17 @@ public class Portal {
 
             void task(String title, String page, String sql, Object... args) {
                 long n = db.queryForObject(sql, Long.class, args);
-                if (n > 0) todos.add(Map.of("title", title, "page", page, "detail", n + " 项待处理"));
+                if (n < 1) return;
+                String filter = switch (title) {
+                    case "订单待付款" -> "PENDING";
+                    case "审核汇款凭证" -> "REVIEW";
+                    case "核对异常收款" -> "extra";
+                    case "审批退款" -> "reviewRefund";
+                    case "办理退款" -> "processRefund";
+                    case "开具发票" -> "invoice";
+                    default -> "";
+                };
+                todos.add(Map.of("title", title, "page", page, "count", n, "filter", filter, "detail", n + " 项待处理"));
             }
         }
         var s = new Summary();
@@ -54,29 +64,49 @@ public class Portal {
             if (permissions.contains("platform.sales")) s.add(
                 "销售订单",
                 "billing-sales",
-                "SELECT COUNT(*) FROM billing_order"
+                "SELECT COUNT(*) FROM billing_order WHERE source='SALES'"
             );
             if (permissions.contains("platform.support")) {
                 s.add(
                     "有效支持授权",
                     "support",
-                    "SELECT COUNT(*) FROM support_ticket WHERE staff_id=? AND NOT revoked AND expires_at>NOW()",
+                    "SELECT COUNT(*) FROM support_ticket t JOIN tenant o ON o.id=t.tenant_id WHERE t.staff_id=? AND o.active AND NOT t.revoked AND t.expires_at>NOW()",
                     a.id
                 );
                 s.task(
                     "查阅企业工单",
                     "support",
-                    "SELECT COUNT(*) FROM support_ticket WHERE staff_id=? AND NOT revoked AND expires_at>NOW()",
+                    "SELECT COUNT(*) FROM support_ticket t JOIN tenant o ON o.id=t.tenant_id WHERE t.staff_id=? AND o.active AND NOT t.revoked AND t.expires_at>NOW()",
                     a.id
                 );
             }
-            if (permissions.contains("platform.finance")) s.add(
-                "退款申请",
-                "billing-finance",
-                "SELECT COUNT(*) FROM billing_refund"
-            );
+            if (permissions.contains("platform.support")) {
+                s.task("执行已批准的配置变更", "support", """
+                    SELECT COUNT(*) FROM support_change c JOIN support_ticket t ON t.id=c.ticket_id
+                    JOIN tenant o ON o.id=t.tenant_id
+                    WHERE c.state='APPROVED' AND t.staff_id=? AND o.active AND NOT t.revoked AND t.expires_at>NOW()
+                    """, a.id);
+            }
+            if (permissions.contains("platform.finance")) {
+                s.add("待处理退款", "billing-finance", "SELECT COUNT(*) FROM billing_refund WHERE status IN ('REVIEW','PROCESSING')");
+                s.task("审核汇款凭证", "billing-finance", "SELECT COUNT(*) FROM billing_order WHERE status='REVIEW'");
+                s.task("核对异常收款", "billing-finance", "SELECT COUNT(*) FROM billing_receipt WHERE status='EXCESS'");
+                s.task("审批退款", "billing-finance", "SELECT COUNT(*) FROM billing_refund WHERE status='REVIEW'");
+                s.task("办理退款", "billing-finance", "SELECT COUNT(*) FROM billing_refund WHERE status='PROCESSING'");
+                s.task("开具发票", "billing-finance", """
+                    SELECT COUNT(*) FROM billing_invoice i WHERE i.status='REQUESTED'
+                      AND NOT EXISTS(SELECT 1 FROM billing_refund f WHERE f.order_id=i.order_id AND f.status IN ('REVIEW','PROCESSING'))
+                    """);
+            }
         } else {
+            if (permissions.contains("ticket.manage")) {
+                s.task("审批支持配置变更", "support", """
+                    SELECT COUNT(*) FROM support_change c JOIN support_ticket s ON s.id=c.ticket_id
+                    WHERE c.state='PENDING' AND s.tenant_id=? AND NOT s.revoked AND s.expires_at>NOW()
+                    """, t);
+            }
             if (permissions.contains("billing.read")) {
+                s.task("订单待付款", "billing-orders", "SELECT COUNT(*) FROM billing_order WHERE tenant_id=? AND status='PENDING'", t);
                 var balances = gate.billing.balances(t);
                 for (String resource : List.of("UNIT", "LOGISTICS")) {
                     if (balances.get(resource) instanceof Map<?, ?> balance) stats.add(
@@ -244,6 +274,14 @@ public class Portal {
             u.name.trim(),
             u.parent
         );
+        gate.audit(a, a.tenantId, "新增组织单元", u.name.trim(), u.kind.equals("DEPT") ? "部门" : "岗位");
+    }
+
+    private void checkDepartment(long tenant, String department) {
+        if (!department.isEmpty()) store.one(
+            "SELECT id FROM org_unit WHERE tenant_id=? AND kind='DEPT' AND name=?",
+            tenant, department
+        );
     }
 
     record Role(
@@ -263,6 +301,7 @@ public class Portal {
         long tenant = a.tenantId;
         store.lockTenant(tenant);
         if (!Gate.ENT.containsAll(role.actions) || role.actions.contains("org.manage")) throw Gate.forbidden();
+        checkDepartment(tenant, role.department);
         if (role.maker > 0 && role.maker != tenant) store.one(
             "SELECT id FROM flow_partner WHERE maker_id=? AND dealer_id=? AND state='ACTIVE'",
             role.maker,
@@ -301,12 +340,13 @@ public class Portal {
                 id
             );
         }
+        gate.audit(a, tenant, role.id == null ? "新增企业角色" : "调整企业角色", role.name, "权限项 " + role.actions.size());
         return Map.of("id", id);
     }
 
     record Assign(
         long member,
-        @NotNull Set<Long> roles,
+        @NotNull Set<@NotNull @Positive Long> roles,
         @NotNull @Size(max = 60) String department,
         @NotNull @Size(max = 60) String job
     ) {}
@@ -316,13 +356,25 @@ public class Portal {
     public void assign(@Valid @RequestBody Assign in) {
         var a = gate.require("org.manage");
         store.lockTenant(a.tenantId);
-        var target = store.one("SELECT role FROM app_user WHERE id=? AND tenant_id=?", in.member, a.tenantId);
+        var target = store.one("SELECT role,department,job_title FROM app_user WHERE id=? AND tenant_id=?", in.member, a.tenantId);
+        if (!in.department.equals(target.get("department"))) checkDepartment(a.tenantId, in.department);
+        if (!in.job.isEmpty() && (!in.job.equals(target.get("job_title")) || !in.department.equals(target.get("department")))) {
+            var job = store.one("""
+                SELECT j.id, d.name AS department FROM org_unit j
+                LEFT JOIN org_unit d ON d.id=j.parent_id AND d.tenant_id=j.tenant_id AND d.kind='DEPT'
+                WHERE j.tenant_id=? AND j.kind='JOB' AND j.name=?
+                """, a.tenantId, in.job);
+            if (job.get("department") != null && !in.department.equals(job.get("department")))
+                throw Failure.conflict("所选岗位不属于当前部门");
+        }
         if ("ADMIN".equals(target.get("role")) && !in.roles.isEmpty()) throw Failure.conflict(
             "请先在员工管理调整管理员身份"
         );
         db.update("DELETE FROM user_role WHERE user_id=?", in.member);
         for (long id : in.roles) {
-            store.one("SELECT id FROM app_role WHERE tenant_id=? AND id=?", a.tenantId, id);
+            var role = store.one("SELECT department FROM app_role WHERE tenant_id=? AND id=?", a.tenantId, id);
+            if (!"".equals(role.get("department")) && !in.department.equals(role.get("department")))
+                throw Failure.conflict("所选角色仅限指定部门使用");
             db.update("INSERT INTO user_role VALUES(?,?)", in.member, id);
         }
         db.update(
@@ -361,10 +413,11 @@ public class Portal {
     @PostMapping("/staff")
     @Transactional
     public void staff(@RequestBody @Valid Staff u) {
-        gate.require("platform.manage");
+        var actor = gate.require("platform.manage");
         if (!Gate.DUTIES.containsKey(u.duty)) throw Gate.forbidden();
         if (u.id == null) {
-            if (u.password.length() < 10) throw Failure.conflict("初始密码至少 10 位");
+            if (u.password.isBlank() || u.password.length() < 10) throw Failure.conflict("初始密码至少 10 位");
+            checkPassword(u.password);
             db.update(
                 "INSERT INTO app_user(username,name,password_hash,role,platform_duty,active) VALUES(?,?,?,'PLATFORM',?,?)",
                 u.username,
@@ -383,6 +436,15 @@ public class Portal {
             ) !=
             1
         ) throw Failure.missing();
+        if (u.id != null && (!u.active || !"SUPPORT".equals(u.duty))) {
+            db.update("UPDATE support_ticket SET revoked=1 WHERE staff_id=? AND revoked=0 AND expires_at>NOW()", u.id);
+        }
+        gate.audit(actor, null, u.id == null ? "新增平台人员" : "调整平台人员", u.name, (u.active ? "启用 " : "停用 ") + u.duty);
+    }
+
+    private static void checkPassword(String text) {
+        if (text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72)
+            throw new Failure(400, "密码过长，请减少中文或特殊字符");
     }
 
     record Menu(
@@ -394,7 +456,7 @@ public class Portal {
     @PostMapping("/menus")
     @Transactional
     public void menu(@Valid @RequestBody Menu m) {
-        gate.require("platform.manage");
+        var actor = gate.require("platform.manage");
         if (
             m.hidden && List.of("menus", "home", "tenants", "products", "profile").contains(m.code)
         ) throw Failure.conflict("保留基础入口");
@@ -406,6 +468,7 @@ public class Portal {
             m.name,
             m.hidden
         );
+        gate.audit(actor, null, "更新菜单", m.code, (m.hidden ? "隐藏 " : "显示 ") + m.name);
     }
 
     record Reset(@NotBlank String current, @NotBlank @Size(min = 10, max = 60) String replacement) {}
@@ -414,8 +477,12 @@ public class Portal {
     @Transactional
     public void reset(@Valid @RequestBody Reset in, jakarta.servlet.http.HttpServletRequest http) {
         var a = gate.auth.require();
+        checkPassword(in.replacement);
         if (!password.matches(in.current, a.passwordHash)) throw Gate.forbidden();
-        db.update("UPDATE app_user SET password_hash=? WHERE id=?", password.encode(in.replacement), a.id);
+        if (in.current.equals(in.replacement)) throw Failure.conflict("新密码需与当前密码不同");
+        if (db.update("UPDATE app_user SET password_hash=? WHERE id=? AND password_hash=?", password.encode(in.replacement), a.id, a.passwordHash) != 1)
+            throw Failure.conflict("账号密码已变更，请重新登录");
+        gate.audit(a, a.tenantId, "本人修改密码", a.username, "已更新");
         http.getSession().invalidate();
     }
 
@@ -450,6 +517,8 @@ public class Portal {
         String filter = a.tenantId == null ? " WHERE t.staff_id=?" : " WHERE t.tenant_id=?";
         Object arg = a.tenantId == null ? a.id : a.tenantId;
         return Map.of(
+            "limitMinutes",
+            db.queryForObject("SELECT limit_minutes FROM platform_settings WHERE id=1", Integer.class),
             "staff",
             db.queryForList(
                 "SELECT id,name FROM app_user WHERE active=1 AND tenant_id IS NULL AND (platform_duty='SUPPORT' OR is_owner=1)"
@@ -457,7 +526,7 @@ public class Portal {
             "tickets",
             db.queryForList(
                 """
-                    SELECT t.*,u.name AS staff,o.name AS company, (NOT t.revoked AND t.expires_at>NOW() AND o.active) AS valid
+                    SELECT t.*,u.name AS staff,o.name AS company, (NOT t.revoked AND t.expires_at>NOW() AND o.active AND u.active AND (u.is_owner OR u.platform_duty='SUPPORT')) AS valid
                     FROM support_ticket t JOIN app_user u ON t.staff_id=u.id JOIN tenant o ON o.id=t.tenant_id
                     """ +
                     filter +
@@ -466,7 +535,13 @@ public class Portal {
             ),
             "changes",
             db.queryForList(
-                "SELECT c.* FROM support_change c JOIN support_ticket t ON t.id=c.ticket_id" +
+                (a.tenantId == null ? """
+                    SELECT c.id,c.ticket_id,c.state,c.created_at,
+                      IF(t.revoked OR t.expires_at<=NOW() OR NOT o.active,NULL,c.old_value) AS old_value,
+                      IF(t.revoked OR t.expires_at<=NOW() OR NOT o.active,NULL,c.new_value) AS new_value
+                    FROM support_change c JOIN support_ticket t ON t.id=c.ticket_id
+                    JOIN tenant o ON o.id=t.tenant_id
+                    """ : "SELECT c.* FROM support_change c JOIN support_ticket t ON t.id=c.ticket_id") +
                     filter +
                     " ORDER BY c.id DESC",
                 arg
@@ -488,7 +563,7 @@ public class Portal {
         int limit = db.queryForObject("SELECT limit_minutes FROM platform_settings WHERE id=1", Integer.class);
         if (t.minutes > limit) throw Failure.conflict("支持授权时限最多 " + limit + " 分钟");
         store.one(
-            "SELECT id FROM app_user WHERE id=? AND active=1 AND tenant_id IS NULL AND (platform_duty='SUPPORT' OR is_owner=1)",
+            "SELECT id FROM app_user WHERE id=? AND active=1 AND tenant_id IS NULL AND (platform_duty='SUPPORT' OR is_owner=1) FOR UPDATE",
             t.staff
         );
         long id = store.insert(
@@ -612,6 +687,7 @@ public class Portal {
                 ) !=
                 1
             ) throw Failure.conflict("审批状态已改变");
+            gate.audit(a, a.tenantId, "配置审批", "申请 #" + id, action.equals("accept") ? "批准" : "拒绝");
         }
     }
 }

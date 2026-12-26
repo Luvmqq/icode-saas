@@ -110,13 +110,45 @@ public class Enterprise {
 
     @GetMapping("/products")
     List<Map<String, Object>> products() {
-        return db.queryForList(
+        long tenant = reader();
+        var rows = db.queryForList(
             """
             SELECT p.id,p.name,p.sku,p.created_at AS createdAt,COUNT(q.id) AS codes
-              FROM product p LEFT JOIN qr_code q ON q.tenant_id=p.tenant_id AND q.product_id=p.id AND q.active=1
-              WHERE p.tenant_id=? GROUP BY p.id ORDER BY p.id DESC
+            FROM product p LEFT JOIN qr_code q ON q.tenant_id=p.tenant_id AND q.product_id=p.id AND q.active=1
+            WHERE p.tenant_id=? GROUP BY p.id ORDER BY p.id DESC
+            """, tenant
+        );
+        if (gate.allowed("print.read", tenant, 0, 0)) {
+            var units = new HashMap<Long, Long>();
+            db.query(
+                "SELECT product_id,COUNT(*) FROM item WHERE tenant_id=? AND status='ACTIVE' GROUP BY product_id",
+                (org.springframework.jdbc.core.RowCallbackHandler) rs -> units.put(rs.getLong(1), rs.getLong(2)),
+                tenant
+            );
+            for (var row : rows) row.put("units", units.getOrDefault(((Number) row.get("id")).longValue(), 0L));
+        }
+        return rows;
+    }
+
+    // One active public label per batch, without the redemption secret.
+    @GetMapping("/products/{id}/batches")
+    List<Map<String, Object>> batches(@PathVariable long id) {
+        long tenant = reader();
+        if (!gate.allowed("print.read", tenant, 0, 0)) throw Gate.forbidden();
+        product(tenant, id);
+        return db.queryForList(
+            """
+            SELECT b.batch_no AS batchNo, g.units, l.token
+            FROM (
+              SELECT batch_id, COUNT(*) AS units, MAX(id) AS sample
+                FROM item WHERE tenant_id=? AND product_id=? AND status='ACTIVE'
+                GROUP BY batch_id
+            ) g
+            JOIN production_batch b ON b.id=g.batch_id AND b.tenant_id=? AND b.product_id=?
+            JOIN print_label l ON l.item_id=g.sample AND l.tenant_id=b.tenant_id AND l.kind='UNIT' AND l.status='ACTIVE'
+            ORDER BY b.id DESC
             """,
-            reader()
+            tenant, id, tenant, id
         );
     }
 

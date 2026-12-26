@@ -117,9 +117,13 @@ async function copy(code: string) {
             <div v-for="o in data.offers" :key="o.id" class="offer">
               <strong>{{ o.offer }}</strong>
               <small>{{ o.name }} · 有效至 {{ o.expires_on }}</small>
-              <small v-if="Array.isArray(o.stores) && o.stores.length"
-                >适用门店　{{ o.stores.join('、') }}</small
-              >
+              <div class="points" v-if="Array.isArray(o.stores) && o.stores.length">
+                <small><MapPin /> 适用门店</small>
+                <span v-for="name in o.stores" :key="name">{{ name }}</span>
+                <small>结账前请向店员出示优惠券二维码。</small>
+              </div>
+              <small v-else-if="o.availableStores === 0">暂无可核销门店，请联系厂家。</small>
+              <small v-else>兑换前请向购买门店确认参与活动的网点。</small>
               <template v-if="o.voucher">
                 <QrcodeSvg
                   class="voucher"
@@ -145,9 +149,13 @@ async function copy(code: string) {
                   v-if="data.mode === 'SCRATCH'"
                   v-model.trim="scratch"
                   placeholder="输入刮层验证码"
+                  aria-label="刮层验证码"
                   maxlength="48"
                 />
-                <button :disabled="busy" @click="!editor && emit('claim', o, scratch)">
+                <button
+                  :disabled="busy || (!editor && data.mode === 'SCRATCH' && !scratch)"
+                  @click="!editor && emit('claim', o, scratch)"
+                >
                   立即领取 <ChevronRight />
                 </button>
               </template>
@@ -312,6 +320,25 @@ small,
 .offer strong {
   color: var(--accent);
   font-size: 20px;
+}
+.points {
+  display: grid;
+  gap: 5px;
+  margin-top: 12px;
+  padding: 12px;
+  background: color-mix(in srgb, var(--accent) 5%, white);
+  border-radius: min(var(--round), 12px);
+  font-size: 13px;
+}
+.points small:first-child {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  color: var(--accent);
+}
+.points svg {
+  width: 14px;
+  height: 14px;
 }
 .offer p,
 .tip,

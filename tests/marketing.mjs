@@ -121,6 +121,25 @@ async function offer(sku, stores = info.stores) {
   ).id
 }
 const campaign = await offer(pair.sku)
+const point = m + '/redemption-point'
+await a(point, 'GET', undefined, 403)
+await a(point, 'PUT', { publicName: '仅门店可以公开兑换点' }, 403)
+await store1(point, 'PUT', { publicName: '\n' }, 400)
+const original = await store1(point)
+const firstStore = (await store1('/auth/me')).tenantId
+const points = async () => (await scan()).offers.find((o) => o.id === campaign).stores
+const alias = '公开兑换点 ' + randomUUID().slice(0, 8)
+try {
+  await store1(point, 'PUT', { publicName: alias })
+  assert.ok((await points()).includes(alias))
+  assert.ok(!(await points()).includes('授权门店 #' + firstStore))
+  await store1(point, 'PUT', { publicName: '' })
+  assert.ok(!(await points()).includes(alias))
+  assert.ok((await points()).includes('授权门店 #' + firstStore))
+} finally {
+  await store1(point, 'PUT', original)
+}
+console.log('PASS store-only public alias publication, withdrawal and legacy anonymous identifiers')
 for (let j = 0; j < 5; j++) assert.equal((await scan()).offers.find((i) => i.id === campaign).status, 'OPEN')
 await x(c, 'POST', { token: pair.token, holder, campaign }, 409)
 const inner = { token: pair.innerToken, holder, inner: true, campaign }

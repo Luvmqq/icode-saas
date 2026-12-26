@@ -44,13 +44,15 @@ class Operations {
     }
 
     @PutMapping
+    @org.springframework.transaction.annotation.Transactional
     public void save(@Valid @RequestBody Settings settings) {
-        gate.require("platform.manage");
+        var actor = gate.require("platform.manage");
         gate.db.update(
             "UPDATE platform_settings SET notice=?,limit_minutes=? WHERE id=1",
             settings.notice.strip(),
             settings.minutes
         );
+        gate.audit(actor, null, "更新平台设置", "工作台公告与支持授权", "支持时限 " + settings.minutes + " 分钟");
     }
 }
 

@@ -13,6 +13,7 @@ let instance: charts.ECharts | undefined
 let observer: ResizeObserver | undefined
 let keys: string[] = []
 const missing = ref(0)
+const unlocated = ref(false)
 const short = (val: number) => (Math.abs(val) >= 10000 ? (val / 10000).toFixed(1) + '万' : String(val))
 const empty = computed(() => Object.keys(props.values).length === 0)
 const coordinates: Record<string, [number, number]> = {
@@ -85,12 +86,14 @@ function plot() {
   let entries = Object.entries(props.values).sort((a, b) => a[0].localeCompare(b[0]))
   keys = entries.map(([k]) => k)
   missing.value = 0
+  unlocated.value = false
   if (props.kind === 'pie') {
     entries = entries
       .filter((e) => e[1] > 0)
       .sort((a, b) => b[1] - a[1])
-      .slice(0, 10)
-    keys = entries.map(([k]) => k)
+    const rest = entries.slice(9)
+    if (entries.length > 10) entries = [...entries.slice(0, 9), ['其他（合计）', rest.reduce((s, e) => s + e[1], 0)]]
+    keys = entries.map(([k], i) => i === 9 && rest.length > 1 ? '' : k)
     instance.setOption(
       {
         tooltip: { ...tooltip, formatter: '{b}\n{c} ' + props.unit + ' · {d}%' },
@@ -118,6 +121,7 @@ function plot() {
       }
       return [{ name, value: [...coordinates[match], value] }]
     })
+    unlocated.value = !points.length && entries.length > 0
     keys = points.map((p) => p.name)
     const max = Math.max(1, ...points.map((p) => p.value[2]))
     const axis = (min: number, max: number) => ({
@@ -217,7 +221,8 @@ onBeforeUnmount(() => {
 <template>
   <div class="report-plot">
     <div ref="host" class="report-graph"></div>
-    <div v-if="empty" class="report-blank">所选范围内暂无记录</div>
+    <div v-if="unlocated" class="report-blank">记录中没有可定位的省市信息</div>
+    <div v-else-if="empty" class="report-blank">所选范围内暂无记录</div>
     <small v-if="kind === 'map'"
       >区域分布示意 · 按城市或省会近似定位<span v-if="missing">，未定位 {{ missing }} {{ unit }}</span></small
     >
@@ -240,7 +245,7 @@ onBeforeUnmount(() => {
 }
 .report-blank {
   position: absolute;
-  inset: 0;
+  inset: 0 0 22px;
   display: grid;
   place-content: center;
   background: var(--paper);

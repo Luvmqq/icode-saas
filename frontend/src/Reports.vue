@@ -74,7 +74,7 @@ const currentTopic = computed(() => topics.value.find((v) => v.key === filter.va
 const values = computed(() =>
   facet.value === 'line'
     ? result.value.days
-    : facet.value === 'bar'
+    : facet.value === 'bar' || facet.value === 'pie'
       ? result.value.categories
       : result.value.areas,
 )
@@ -236,7 +236,7 @@ function filterBy(k: string) {
   if (facet.value === 'line') {
     filter.value.from = k
     filter.value.to = k
-  } else if (facet.value === 'bar') filter.value.category = k
+  } else if (facet.value === 'bar' || facet.value === 'pie') filter.value.category = k
   else filter.value.area = k
   runQuery()
 }
@@ -268,10 +268,12 @@ function openDetail(t: Tile, point?: string) {
     filter.value.to = new Date(today).toISOString().slice(0, 10)
     filter.value.from = new Date(today - (days.value - 1) * 86400000).toISOString().slice(0, 10)
   }
-  facet.value = 'line'
+  facet.value = cached(t.metric) ? 'line' : 'bar'
   if (point) {
-    if (t.chart === 'map' || (t.chart === 'pie' && !m.categories)) filter.value.area = point
-    else if ((t.chart === 'pie' || t.chart === 'bar') && m.categories) {
+    if (t.chart === 'map' || (t.chart === 'pie' && !m.categories)) {
+      filter.value.area = point
+      facet.value = 'map'
+    } else if ((t.chart === 'pie' || t.chart === 'bar') && m.categories) {
       filter.value.category = point
       facet.value = 'bar'
     } else {
@@ -388,9 +390,15 @@ watch(
     }
     await action(async () => {
       await catalog()
-      const wanted = (
-        { PLATFORM: 'tenants', MAKER: 'print', DEALER: 'stock', STORE: 'stock' } as Record<string, string>
-      )[me.value?.kind || '']
+      const wanted =
+        me.value?.duty === 'FINANCE'
+          ? 'cash'
+          : (
+              { PLATFORM: 'tenants', MAKER: 'print', DEALER: 'stock', STORE: 'stock' } as Record<
+                string,
+                string
+              >
+            )[me.value?.kind || '']
       resetFilter(topics.value.find((t) => t.key === wanted)?.key || topics.value[0]?.key || '')
       facet.value = currentTopic.value?.cached ? 'line' : 'bar'
       await query()
@@ -431,7 +439,9 @@ onUnmounted(() => {
           <option value="0">手动刷新</option>
           <option v-for="time in [30, 60, 300]" :key="time" :value="time">{{ time }} 秒刷新</option>
         </select>
-        <button title="刷新数据" :disabled="busy" @click="loadBoard()"><RefreshCw /></button>
+        <button title="刷新大屏" aria-label="刷新大屏" :disabled="busy" @click="loadBoard()">
+          <RefreshCw />
+        </button>
         <button v-if="can('report.design') && own" class="routline" :disabled="busy" @click="edit()">
           <Pencil />{{ current ? '编辑布局' : '自定义大屏' }}
         </button>
@@ -461,7 +471,12 @@ onUnmounted(() => {
             <Save />保存
           </button>
           <button
-            @click="() => { selectBoard(current); nextRefresh() }"
+            @click="
+              () => {
+                selectBoard(current)
+                nextRefresh()
+              }
+            "
             :disabled="busy"
           >
             取消
@@ -646,14 +661,24 @@ onUnmounted(() => {
                 <td>{{ row.subject }}</td>
                 <td>
                   <button
-                    @click="() => { filter.category = row.category; runQuery() }"
+                    @click="
+                      () => {
+                        filter.category = row.category
+                        runQuery()
+                      }
+                    "
                   >
                     {{ row.category }}
                   </button>
                 </td>
                 <td>
                   <button
-                    @click="() => { filter.area = row.area; runQuery() }"
+                    @click="
+                      () => {
+                        filter.area = row.area
+                        runQuery()
+                      }
+                    "
                   >
                     {{ row.area }}
                   </button>

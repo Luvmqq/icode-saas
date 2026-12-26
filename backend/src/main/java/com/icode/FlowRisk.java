@@ -170,15 +170,46 @@ class FlowRisk extends FlowBase {
             a.tenantId,
             a.tenantId
         );
-        rows.removeIf(r -> !gate.allowed(READ, n(r, "maker_id"), 0, 0));
+        rows.removeIf(r -> !gate.allowed(a, READ, n(r, "maker_id"), 0, 0));
+        for (var r : rows) {
+            long maker = n(r, "maker_id");
+            long total = 0,
+                sold = 0,
+                transit = 0;
+            for (var line : db.queryForList(
+                """
+                SELECT s.holder_id,s.warehouse_id,s.shop_id,s.state,COUNT(*) qty
+                FROM item i LEFT JOIN flow_stock s ON s.item_id=i.id
+                WHERE i.batch_id=? AND i.status='ACTIVE' AND (i.tenant_id=? OR s.holder_id=?)
+                GROUP BY s.holder_id,s.warehouse_id,s.shop_id,s.state
+                """,
+                r.get("batch_id"),
+                a.tenantId,
+                a.tenantId
+            )) {
+                boolean local = n(line, "holder_id") == a.tenantId;
+                if (
+                    !gate.allowed(
+                        a,
+                        READ,
+                        maker,
+                        local ? n(line, "warehouse_id") : -1,
+                        local ? scopeShop(line, "shop_id") : -1
+                    )
+                ) continue;
+                total += n(line, "qty");
+                if ("SOLD".equals(line.get("state"))) sold += n(line, "qty");
+                if ("TRANSIT".equals(line.get("state"))) transit += n(line, "qty");
+            }
+            r.put("affected", total);
+            r.put("sold", sold);
+            r.put("transit", transit);
+        }
+        rows.removeIf(r -> n(r, "maker_id") != a.tenantId && n(r, "affected") == 0);
         return rows;
     }
 
-    record Recall(
-        long batchId,
-        @NotBlank @Size(max = 500) String notice,
-        @NotBlank @Size(max = 120) String contact
-    ) {}
+    record Recall(long batchId, @NotBlank @Size(max = 500) String notice, @NotBlank @Size(max = 120) String contact) {}
 
     @PostMapping("/recalls")
     @Transactional

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { beijing } from './api'
 import { computed, onMounted, ref, reactive, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import {
@@ -161,7 +162,7 @@ const perms = computed(() =>
     .filter((g) => g.actions.length),
 )
 const match = (...args: any[]) => args.join(' ').toLowerCase().includes(search.value.trim().toLowerCase())
-const fmt = (t: string) => (t ? t.slice(0, 16).replace('T', ' ') : '—')
+const fmt = beijing
 const number = (v: any) => (typeof v === 'number' ? v.toLocaleString('zh-CN') : (v ?? '—'))
 const roleList = (person: Row) =>
   (person.memberships ? String(person.memberships).split(',').map(Number) : []) as number[]
@@ -173,6 +174,10 @@ const editor = ref(''),
   ticket = ref<Row>()
 const details = ref<Row[]>([])
 const draft = ref<Row>({})
+const availableJobs = computed(() => {
+  const dept = departments.value.find(d => d.name === draft.value.department)
+  return jobs.value.filter(j => !j.parent || j.parent === dept?.id)
+})
 const confirmations: Record<string, string> = { accept: '确认批准', reject: '确认拒绝', execute: '执行变更' }
 const draftTitles: Record<string, string> = {
   unit: '新建组织节点',
@@ -262,18 +267,18 @@ async function reload() {
 onMounted(reload)
 let watching = false
 const poll = async () => {
-  if (watching || !ticket.value || document.hidden) return
+  if (watching || saving.value || loading.value || document.hidden) return
   watching = true
   try {
-    if (!modal.value?.open) return
     const r = await api(path + '/support')
+    if (saving.value || loading.value) return
     data.value = r
     if (ticket.value && !readValid(ticket.value.id)) {
       close()
       notify('访问授权已失效')
     }
   } catch {
-    close()
+    if (ticket.value) close()
   } finally {
     watching = false
   }
@@ -315,7 +320,7 @@ function open(key: string, value: Row = {}) {
       password: '',
     }
   else if (key === 'ticket')
-    draft.value = { staff: data.value.staff[0]?.id, subject: '', minutes: 60, scope: 'PRODUCTS' }
+    draft.value = { staff: data.value.staff[0]?.id, subject: '', minutes: Math.min(60, data.value.limitMinutes || 1440), scope: 'PRODUCTS' }
   else if (key === 'menu')
     draft.value = { code: value.key, name: value.name, hidden: value.hidden, original: value.title }
   else draft.value = { ...value }
@@ -361,6 +366,7 @@ function assignDisabled(role: Row) {
   return role.department && draft.value.department !== role.department
 }
 function changeDept() {
+  if (!availableJobs.value.some(j => j.name === draft.value.job)) draft.value.job = ''
   draft.value.roles = draft.value.roles.filter((id: number) => {
     const role = data.value.roles.find((r: Row) => r.id === id)
     return role && !assignDisabled(role)
@@ -504,11 +510,11 @@ async function changePassword() {
             <div class="pi-row">
               <Bell />
               <h3>待处理事项</h3>
-              <span class="po-count">{{ todos.length }}</span>
+              <span class="po-count">{{ todos.reduce((sum, task) => sum + Number(task.count || 1), 0) }}</span>
             </div>
           </div>
           <template v-if="todos.length">
-            <RouterLink class="task" v-for="(t, i) in todos" :key="i" :to="base + (t.page || 'home')">
+            <RouterLink class="task" v-for="(t, i) in todos" :key="i" :to="{ path: base + (t.page || 'home'), query: t.filter ? { task: t.filter } : {} }">
               <span class="dot"></span>
               <div>
                 <b>{{ t.title }}</b
@@ -759,7 +765,7 @@ async function changePassword() {
       <div class="pi-card">
         <h3>最近登录</h3>
         <div class="pi-list" v-for="(r, i) in records" :key="i">
-          {{ r.happened_at.replace('T', ' ') }}　{{ r.result }}
+          {{ beijing(r.happened_at) }}　{{ r.result }}
         </div>
       </div>
     </template>
@@ -854,7 +860,8 @@ async function changePassword() {
         <div v-for="c in data.changes" :key="c.id" class="pi-list">
           <div>
             <b>工单 #{{ c.ticket_id }} · 服务热线</b
-            ><small>{{ c.old_value || '未设置' }} → {{ c.new_value }}</small>
+            ><small v-if="platform && !readValid(c.ticket_id)">授权结束，配置内容已隐藏</small>
+            <small v-else>{{ c.old_value || '未设置' }} → {{ c.new_value }}</small>
           </div>
           <small>{{ fmt(c.created_at) }}</small>
           <span class="po-pill" :class="{ muted: !readValid(c.ticket_id) || c.state === 'REJECTED' }">{{
@@ -923,7 +930,7 @@ async function changePassword() {
               <label
                 >岗位<select v-model="draft.job">
                   <option value="">未分岗位</option>
-                  <option v-for="j in jobs" :key="j.id">{{ j.name }}</option>
+                  <option v-for="j in availableJobs" :key="j.id">{{ j.name }}</option>
                 </select></label
               >
             </div>
@@ -1060,10 +1067,10 @@ async function changePassword() {
                 required
                 type="number"
                 min="1"
-                max="1440"
+                :max="data.limitMinutes || 1440"
                 v-model.number="draft.minutes"
             /></label>
-            <p class="pi-hint">仅指定人员在有效期内可查看所选资料。企业可随时撤销，配置修改须另行审批。</p>
+            <p class="pi-hint">单次最多 {{ data.limitMinutes || 1440 }} 分钟。仅指定人员在有效期内可查看所选资料。企业可随时撤销，配置修改须另行审批。</p>
           </template>
           <template v-if="editor === 'read' && ticket">
             <div class="po-read">

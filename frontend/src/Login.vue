@@ -34,6 +34,7 @@ function fill(name: string) {
   password.value = localDemo ? 'iCode2026!' : ''
   error.value = ''
 }
+document.title = '登录 · iCode'
 async function login() {
   if (busy.value) return
   busy.value = true

@@ -212,3 +212,30 @@
     min-width: 0;
   }
 }
+.basic-heading {
+  margin: 18px 0 8px;
+}
+.code-preview summary span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.code-preview summary svg {
+  flex-shrink: 0;
+}
+body:has(.app.expanded) {
+  overflow: hidden;
+}
+@media (max-width: 850px) {
+  .app > aside {
+    overscroll-behavior: contain;
+  }
+  .tree details > a,
+  .tree summary,
+  .tree > a {
+    min-height: 44px;
+  }
+  .tree details > a {
+    display: flex;
+    align-items: center;
+  }
+}

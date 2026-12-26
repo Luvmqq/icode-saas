@@ -2,7 +2,7 @@
 
 PI 平台管理企业、套餐、交易和平台人员。厂家从生产批次生成印刷标签，经销商按箱或托盘配送，门店收货并核销优惠券。消费者扫码即可查产品、批次和优惠。
 
-[笔试交付文档](docs/iCode_企业级SaaS平台管理系统交付文档.pdf) · [测试结果](docs/02-测试与范围.md) · [云端部署](docs/05-云端部署.md) · [交易配置](docs/05-交易配置.md)
+[笔试交付文档](docs/iCode_企业级SaaS平台管理系统交付文档.pdf) · [测试结果](docs/02-测试与范围.md) · [云端部署](docs/05-云端部署.md) · [交易配置](docs/05-交易配置.md) · [演示数据和复验](docs/07-演示数据和复验.md)
 
 [平台工作台](docs/screens/owner-home.png) · [扫码页装修](docs/screens/admin-studio.png) · [消费者页面](docs/screens/qr-preview.png) · [经营大屏](docs/screens/admin-dashboard.png)
 

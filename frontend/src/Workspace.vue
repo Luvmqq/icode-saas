@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { groups, visible, prefix, kinds, duties } from './menu'
-import { can } from './api'
-import { defineAsyncComponent, computed, onMounted, ref, nextTick, watch } from 'vue'
+import { can, beijing } from './api'
+import { defineAsyncComponent, computed, onMounted, onUnmounted, ref, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { QrcodeSvg } from 'qrcode.vue'
 import {
@@ -115,12 +115,36 @@ function toggle(name: string, event: Event) {
     localStorage.setItem('nav.' + name, (event.target as HTMLDetailsElement).open ? 'yes' : 'no')
 }
 const side = ref(false),
-  collapsed = ref(false),
+  collapsed = ref(sessionStorage.getItem('pi.side') === 'closed'),
   dark = ref(document.documentElement.classList.contains('dark'))
+const onPhone = () => matchMedia('(max-width: 850px)').matches
 function setSidebar(open: boolean) {
+  if (!onPhone()) {
+    collapsed.value = !open
+    sessionStorage.setItem('pi.side', open ? 'open' : 'closed')
+    return
+  }
   side.value = open
-  collapsed.value = !open
+  nextTick(() => {
+    const target = open ? 'aside button[aria-label="收起侧栏"]' : 'header .toggle'
+    document.querySelector<HTMLElement>(target)?.focus({ preventScroll: true })
+    if (open) document.querySelector('nav a.router-link-active')?.scrollIntoView({ block: 'nearest' })
+  })
 }
+function keyboard(e: KeyboardEvent) {
+  if (e.key === 'Escape' && side.value && !finder.value) setSidebar(false)
+}
+function resetDrawer() {
+  if (!onPhone()) side.value = false
+}
+onMounted(() => {
+  window.addEventListener('keydown', keyboard)
+  window.addEventListener('resize', resetDrawer)
+})
+onUnmounted(() => {
+  window.removeEventListener('keydown', keyboard)
+  window.removeEventListener('resize', resetDrawer)
+})
 function theme() {
   dark.value = !dark.value
   document.documentElement.classList.toggle('dark', dark.value)
@@ -131,6 +155,7 @@ const items = ref<Row[]>([]),
   sub = ref<Subscription>(),
   current = ref<Subscription>()
 const codes = ref<Row[]>([])
+const batches = ref<Row[]>([])
 const query = ref(''),
   status = ref(''),
   loading = ref(false),
@@ -158,7 +183,7 @@ const cols: Row = {
   tenants: ['企业名称', '当前套餐', '二维码用量', '服务状态'],
   plans: ['套餐名称', '二维码', '管理员', '普通员工', '订阅企业', '状态'],
   members: ['员工', '角色', '账号状态'],
-  products: ['产品名称', '产品编号', '有效二维码', '创建日期'],
+  products: ['产品名称', '产品编号', can('print.read') ? '基础码 / 单品' : '有效基础码', '创建日期'],
 }
 const caps: Row = { QR_CODE: 'qr', ADMIN_SEAT: 'admins', EMPLOYEE_SEAT: 'employees' }
 const targets = computed(() => plans.value.filter((i) => i.active))
@@ -201,7 +226,7 @@ const heading = computed(() =>
         : '编辑企业'
       : headings[mode.value],
 )
-const date = (s: string) => s?.slice(0, 10)
+const date = (s: string) => beijing(s).slice(0, 10)
 async function logout() {
   try {
     await api('/auth/logout', 'POST')
@@ -276,7 +301,13 @@ async function open(kind: string, item: Row = {}) {
     }
     if (kind === 'codes') {
       codes.value = []
-      codes.value = await api<Row[]>(path + '/' + item.id + '/codes')
+      batches.value = []
+      const [basic, printed] = await Promise.all([
+        api<Row[]>(path + '/' + item.id + '/codes'),
+        item.units > 0 ? api<Row[]>(path + '/' + item.id + '/batches') : Promise.resolve([]),
+      ])
+      codes.value = basic
+      batches.value = printed
     }
   } catch (e) {
     warning.value = (e as Error).message
@@ -380,8 +411,8 @@ async function save() {
 
 <template>
   <div class="app" :class="{ collapsed, expanded: side }">
-    <div v-if="side" class="shade" @click="side = false"></div>
-    <aside>
+    <div v-if="side" class="shade" @click="setSidebar(false)"></div>
+    <aside aria-label="导航栏">
       <div class="line brand">
         <Logo /><button class="icon" aria-label="收起侧栏" @click="setSidebar(false)">
           <PanelLeft />
@@ -397,7 +428,15 @@ async function save() {
       <div class="menu-search">
         <Search /><input v-model="finder" placeholder="搜索菜单" type="search" aria-label="搜索菜单" />
       </div>
-      <nav class="tree">
+      <nav
+        class="tree"
+        aria-label="功能菜单"
+        @click="
+          (e) => {
+            if (side && (e.target as Element).closest('a')) setSidebar(false)
+          }
+        "
+      >
         <template v-for="g in nav" :key="g.name">
           <RouterLink v-if="g.name === '工作台'" :to="base + 'home'"
             ><component :is="groups[g.name]" />{{ g.links[0].title }}</RouterLink
@@ -423,9 +462,9 @@ async function save() {
         <button class="icon" title="退出登录" aria-label="退出登录" @click="logout"><LogOut /></button>
       </div>
     </aside>
-    <main>
+    <main :inert="side">
       <header>
-        <button class="icon toggle" @click="setSidebar(true)" aria-label="展开侧栏">
+        <button class="icon toggle" @click="setSidebar(true)" aria-label="展开侧栏" :aria-expanded="side">
           <Menu />
         </button>
         <span>{{ user.tenant }}</span
@@ -481,7 +520,7 @@ async function save() {
               </label>
               <RouterLink v-if="admin && sub" class="usage" to="/app/subscription">
                 <template v-if="page === 'products'"
-                  >二维码 {{ quota('QR_CODE')?.used }} / {{ quota('QR_CODE')?.cap }}</template
+                  >基础码 {{ quota('QR_CODE')?.used }} / {{ quota('QR_CODE')?.cap }}</template
                 >
                 <template v-else
                   >普通席位 {{ quota('EMPLOYEE_SEAT')?.used }} / {{ quota('EMPLOYEE_SEAT')?.cap }}</template
@@ -536,7 +575,10 @@ async function save() {
                 <span v-if="page === 'members'" data-label="角色">{{ roles[i.role] }}</span>
                 <template v-if="page === 'products'">
                   <span data-label="产品编号" class="mono">{{ i.sku }}</span>
-                  <span data-label="有效二维码"><ScanQrCode :size="15" /> {{ i.codes }}</span>
+                  <span :data-label="i.units != null ? '基础码 / 单品' : '有效基础码'"
+                    ><ScanQrCode :size="15" /> {{ i.codes
+                    }}<template v-if="i.units != null"> / {{ i.units }}</template></span
+                  >
                   <span data-label="创建日期" class="muted">{{ date(i.createdAt) }}</span>
                 </template>
                 <span v-else class="tag" :class="{ ok: i.active }">{{
@@ -651,9 +693,36 @@ async function save() {
           </template>
           <template v-else-if="mode === 'codes'">
             <h3>{{ selected.name }}</h3>
-            <p>{{ selected.sku }} · 基础编号</p>
+            <p>{{ selected.sku }}</p>
+            <template v-if="batches.length">
+              <h4>已激活单品 · {{ selected.units }} 件</h4>
+              <details v-for="b in batches" :key="b.batchNo" class="code-preview">
+                <summary>
+                  <Package /><span
+                    ><b>{{ b.batchNo }}</b
+                    ><small>{{ b.units }} 件 · 查看外码示例</small></span
+                  ><ChevronDown />
+                </summary>
+                <div class="qr-print">
+                  <QrcodeSvg
+                    :value="origin + '/s/' + b.token"
+                    :margin="4"
+                    :size="168"
+                    level="M"
+                    role="img"
+                    :aria-label="b.batchNo + ' 单品外码'"
+                  />
+                  <p>
+                    <a class="link" :href="'/s/' + b.token" target="_blank" rel="noopener noreferrer"
+                      >打开消费者页面（计入扫码）</a
+                    >
+                  </p>
+                </div>
+              </details>
+            </template>
+            <h4 class="basic-heading">基础二维码</h4>
             <p v-if="sub">企业用量 {{ quota('QR_CODE')?.used }} / {{ quota('QR_CODE')?.cap }}</p>
-            <div class="empty" v-if="!codes.length && !busy"><ScanQrCode />暂无二维码</div>
+            <div class="empty" v-if="!codes.length && !busy"><ScanQrCode />暂无基础二维码</div>
             <details v-for="c in codes" :key="c.id" class="code-preview">
               <summary>
                 <ScanQrCode /><span

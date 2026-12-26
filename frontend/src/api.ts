@@ -1,4 +1,12 @@
 import { ref } from 'vue'
+// MySQL DATETIME is returned in UTC without an offset. Reports use the Beijing business day.
+export function beijing(value?: string | null) {
+  if (!value) return '—'
+  if (/^\d{4}-\d\d-\d\d$/.test(value)) return value
+  const stamp = value.replace(' ', 'T')
+  const utc = Date.parse(/(Z|[+-]\d\d:\d\d)$/i.test(stamp) ? stamp : stamp + 'Z')
+  return Number.isFinite(utc) ? new Date(utc + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ') : '—'
+}
 export type Role = 'PLATFORM' | 'ADMIN' | 'EDITOR' | 'VIEWER'
 export function can(permission: string) {
   return !!me.value?.permissions?.includes(permission)
@@ -64,6 +72,9 @@ export async function api<T = Row>(path: string, method = 'GET', body?: Row | UR
     headers,
     body: body instanceof URLSearchParams ? body : JSON.stringify(body),
   })
+  if (response.status === 429) {
+    throw Error(path === '/auth/login' ? '登录请求较多，请稍等片刻再试。' : '操作过于频繁，请稍后再试。')
+  }
   const raw = await response.text()
   let data
   try {
