@@ -69,6 +69,12 @@ const facet = ref('line'),
   over = ref(-1)
 const filter = ref({ topic: '', from: '', to: '', search: '', category: '', area: '', offset: 0 })
 const savedQuery = ref<Row>({})
+const pendingFilter = computed(
+  () =>
+    !!result.value.topic &&
+    (['from', 'to', 'search'] as const).some((k) => filter.value[k] !== (savedQuery.value[k] || '')),
+)
+let disposed = false
 const mode = computed(() => props.page === 'dashboard' && !drilled.value)
 const currentTopic = computed(() => topics.value.find((v) => v.key === filter.value.topic))
 const values = computed(() =>
@@ -157,7 +163,7 @@ function stop() {
 }
 function nextRefresh() {
   stop()
-  if (mode.value && refresh.value > 0 && !editing.value)
+  if (!disposed && mode.value && refresh.value > 0 && !editing.value)
     timer = window.setTimeout(() => loadBoard(false), refresh.value * 1000)
 }
 async function action(fn: () => Promise<void>) {
@@ -232,7 +238,7 @@ function runQuery(offset = 0) {
   action(() => query(offset))
 }
 function filterBy(k: string) {
-  if (!k) return
+  if (!k || busy.value || pendingFilter.value) return
   if (facet.value === 'line') {
     filter.value.from = k
     filter.value.to = k
@@ -288,6 +294,7 @@ function returnBoard() {
   loadBoard()
 }
 function download(kind: string) {
+  if (pendingFilter.value) return
   action(async () => {
     progress.value = '核对下载权限'
     const { id } = await api(base + '/downloads', 'POST', { kind, filter: savedQuery.value })
@@ -408,6 +415,7 @@ watch(
 )
 watch(refresh, nextRefresh)
 onUnmounted(() => {
+  disposed = true
   ticket.value++
   stop()
   document.removeEventListener('fullscreenchange', changed)
@@ -423,6 +431,7 @@ onUnmounted(() => {
       <div class="rbar" v-if="!editing">
         <select
           aria-label="大屏布局"
+          :disabled="busy"
           :value="current"
           @change="selectBoard(Number(($event.target as HTMLSelectElement).value))"
         >
@@ -431,7 +440,7 @@ onUnmounted(() => {
             {{ b.name }} · {{ b.shared ? '已发布' : '私人' }}
           </option>
         </select>
-        <select aria-label="汇总天数" v-model.number="days" @change="loadBoard()">
+        <select :disabled="busy" aria-label="汇总天数" v-model.number="days" @change="loadBoard()">
           <option v-for="v in [7, 30, 90, 365]" :key="v" :value="v">近 {{ v }} 天</option>
         </select>
         <span class="rgrow" />
@@ -567,7 +576,7 @@ onUnmounted(() => {
         <button
           class="routline"
           v-if="can('report.export')"
-          :disabled="busy || !result.count"
+          :disabled="busy || pendingFilter || !result.count"
           @click="download('XLSX')"
         >
           <FileSpreadsheet />Excel
@@ -575,7 +584,7 @@ onUnmounted(() => {
         <button
           class="routline"
           v-if="can('report.export')"
-          :disabled="busy || !result.count"
+          :disabled="busy || pendingFilter || !result.count"
           @click="download('PDF')"
         >
           <Download />PDF
@@ -595,6 +604,9 @@ onUnmounted(() => {
         <button class="rmain" :disabled="busy"><Search />查询</button>
         <button type="button" @click="chooseTopic" :disabled="busy"><RotateCcw />重置</button>
       </form>
+      <p class="rhint" role="status" v-if="pendingFilter">
+        筛选条件已更改，请点击查询更新明细后再翻页或导出。
+      </p>
       <div class="rbar" v-if="filter.area || filter.category">
         <button class="routline" v-if="filter.area" @click="clearPart('area')">{{ filter.area }}<X /></button>
         <button class="routline" v-if="filter.category" @click="clearPart('category')">
@@ -661,6 +673,8 @@ onUnmounted(() => {
                 <td>{{ row.subject }}</td>
                 <td>
                   <button
+                    v-if="row.category"
+                    :disabled="busy || pendingFilter"
                     @click="
                       () => {
                         filter.category = row.category
@@ -673,6 +687,8 @@ onUnmounted(() => {
                 </td>
                 <td>
                   <button
+                    v-if="row.area"
+                    :disabled="busy || pendingFilter"
                     @click="
                       () => {
                         filter.area = row.area
@@ -690,12 +706,15 @@ onUnmounted(() => {
           </table>
         </div>
         <div class="rbar rpages" v-if="result.count > 40">
-          <button :disabled="busy || filter.offset === 0" @click="runQuery(filter.offset - 40)">
+          <button
+            :disabled="busy || pendingFilter || filter.offset === 0"
+            @click="runQuery(filter.offset - 40)"
+          >
             <ChevronLeft />上一页
           </button>
           <span>{{ filter.offset / 40 + 1 }} / {{ Math.ceil(result.count / 40) }}</span>
           <button
-            :disabled="busy || filter.offset + 40 >= result.count"
+            :disabled="busy || pendingFilter || filter.offset + 40 >= result.count"
             @click="runQuery(filter.offset + 40)"
           >
             下一页<ChevronRight />

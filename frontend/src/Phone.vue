@@ -10,6 +10,7 @@ defineProps<{
   data: Row
   inner?: boolean
   editor?: boolean
+  preview?: boolean
   picked?: number
   busy?: boolean
   warning?: string
@@ -147,16 +148,17 @@ async function copy(code: string) {
               <template v-else>
                 <input
                   v-if="data.mode === 'SCRATCH'"
+                  :disabled="preview"
                   v-model.trim="scratch"
                   placeholder="输入刮层验证码"
                   aria-label="刮层验证码"
                   maxlength="48"
                 />
                 <button
-                  :disabled="busy || (!editor && data.mode === 'SCRATCH' && !scratch)"
-                  @click="!editor && emit('claim', o, scratch)"
+                  :disabled="preview || busy || (data.mode === 'SCRATCH' && !scratch)"
+                  @click="emit('claim', o, scratch)"
                 >
-                  立即领取 <ChevronRight />
+                  {{ preview ? '预览中，无法领券' : '立即领取' }} <ChevronRight />
                 </button>
               </template>
             </div>

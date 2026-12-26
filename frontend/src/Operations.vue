@@ -8,6 +8,8 @@ const loaded = ref(false)
 const state = ref<Row>({ minutes: 1440, notice: '' }),
   error = ref(''),
   busy = ref(false)
+let lastNotice = '',
+  lastMinutes = 1440
 const labels: Row = {
   READY: '待交付',
   DELIVERED: '已交付',
@@ -27,10 +29,12 @@ async function run(save = false) {
       notify('已更新平台设置')
     }
     const current = await api(url)
-    if (loaded.value && !save) {
-      current.notice = state.value.notice
-      current.minutes = state.value.minutes
-    }
+    const draftNotice = loaded.value && !save && state.value.notice !== lastNotice
+    const draftMinutes = loaded.value && !save && state.value.minutes !== lastMinutes
+    lastNotice = current.notice
+    lastMinutes = current.minutes
+    if (draftNotice) current.notice = state.value.notice
+    if (draftMinutes) current.minutes = state.value.minutes
     state.value = current
     loaded.value = true
   } catch (e) {
@@ -70,7 +74,11 @@ onMounted(() => run())
       <form class="pi-card" @submit.prevent="run(true)">
         <h3>平台设置</h3>
         <label
-          >工作台公告<input :disabled="!loaded || busy" v-model.trim="state.notice" maxlength="180" placeholder="留空关闭公告"
+          >工作台公告<input
+            :disabled="!loaded || busy"
+            v-model.trim="state.notice"
+            maxlength="180"
+            placeholder="留空关闭公告"
         /></label>
         <label
           >单次支持授权最长时间（分钟）<input

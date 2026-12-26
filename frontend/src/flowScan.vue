@@ -2,7 +2,12 @@
 import { ref, onBeforeUnmount } from 'vue'
 import { Camera, X } from '@lucide/vue'
 import { notify } from './api'
-const props = defineProps<{ modelValue: string; multiple?: boolean; placeholder?: string }>()
+const props = defineProps<{
+  modelValue: string
+  multiple?: boolean
+  placeholder?: string
+  preserveLink?: boolean
+}>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 const video = ref<HTMLVideoElement>()
 const dialog = ref<HTMLDialogElement>()
@@ -27,7 +32,8 @@ async function scan() {
     const reader = new BrowserQRCodeReader()
     const controls = await reader.decodeFromVideoDevice(undefined, video.value!, (result) => {
       if (!result || !dialog.value?.open) return
-      const code = result.getText().split(/[?#]/)[0].split('/').at(-1) || ''
+      const scanned = result.getText().trim().split(/[?#]/)[0].replace(/\/+$/, '')
+      const code = props.preserveLink ? scanned : scanned.split('/').at(-1) || ''
       emit(
         'update:modelValue',
         props.multiple ? [props.modelValue.trim(), code].filter(Boolean).join('\n') : code,

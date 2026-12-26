@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Copy, ArrowRight, X } from '@lucide/vue'
 import { api, type Row } from './api'
 import Logo from './Logo.vue'
@@ -15,13 +15,22 @@ const pass = ref(''),
   error = ref(''),
   sending = ref(false)
 const complete = ref<Row>()
-let token = ''
-if (!props.invite) {
-  token = location.hash.slice(1)
-  if (location.hash) history.replaceState(history.state, '', location.pathname)
+const token = ref('')
+// A replacement link can open in the same tab without Vue remounting the activation form.
+function receiveLink() {
+  if (props.invite || location.pathname !== '/activate' || !location.hash) return
+  token.value = location.hash.slice(1)
+  history.replaceState({ ...history.state, current: location.pathname }, '', location.pathname)
+  complete.value = undefined
+  pass.value = repeat.value = error.value = ''
 }
-const valid = /^[a-zA-Z0-9_-]{43}$/.test(token)
-onMounted(() => panel.value?.showModal())
+const valid = computed(() => /^[a-zA-Z0-9_-]{43}$/.test(token.value))
+receiveLink()
+onMounted(() => {
+  if (props.invite) panel.value?.showModal()
+  else window.addEventListener('hashchange', receiveLink)
+})
+onUnmounted(() => window.removeEventListener('hashchange', receiveLink))
 
 async function copy() {
   try {
@@ -42,14 +51,16 @@ async function activate() {
     error.value = '密码过长，请减少中文或特殊字符'
     return
   }
+  const submitted = token.value
   sending.value = true
   error.value = ''
   try {
-    complete.value = await api('/v2/public/activate', 'POST', { token, password: pass.value })
-    token = ''
-    pass.value = repeat.value = ''
+    const result = await api('/v2/public/activate', 'POST', { token: submitted, password: pass.value })
+    if (token.value !== submitted) return
+    complete.value = result
+    token.value = pass.value = repeat.value = ''
   } catch (e) {
-    error.value = (e as Error).message
+    if (token.value === submitted) error.value = (e as Error).message
   } finally {
     sending.value = false
   }

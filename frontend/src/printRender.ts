@@ -275,6 +275,9 @@ export function saveCsv(csv: string, name: string) {
 type PrintFormat = 'PDF' | 'PNG' | 'SVG' | 'PRINT' | 'CSV'
 function printSheets(images: string[], layout: Layout) {
   const { cols, total, w, h, margin } = grid(layout)
+  // Some browsers suppress a consecutive print dialog without dispatching afterprint.
+  // Never let a previous preview be included in this order's print job.
+  document.getElementById('icode-print-sheet')?.remove()
   const root = document.createElement('div')
   root.id = 'icode-print-sheet'
   const style = document.createElement('style')

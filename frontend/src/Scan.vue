@@ -29,7 +29,7 @@ function identity() {
   return id
 }
 function check() {
-  const path = label.value.trim().split(/[?#]/)[0].split('/')
+  const path = label.value.trim().split(/[?#]/)[0].replace(/\/+$/, '').split('/')
   const key = path.at(-1)
   if (key) router.push((path.at(-2) === 'i' ? '/i/' : '/s/') + encodeURIComponent(key))
 }
@@ -83,7 +83,10 @@ onMounted(load)
         <PackageCheck />
         <h2>查询产品</h2>
         <p>输入产品标签上的编号，或扫描单品二维码。</p>
-        <FlowScan v-model="label" placeholder="输入标签编号" /><button class="primary" :disabled="!label">
+        <FlowScan v-model="label" preserve-link placeholder="输入标签编号或扫码链接" /><button
+          class="primary"
+          :disabled="!label.trim()"
+        >
           <Search />查询产品
         </button>
       </form>

@@ -101,7 +101,9 @@ public class Enterprise {
     }
 
     private long reader() {
-        return gate.require("product.read").tenantId;
+        Account actor = gate.require("product.read");
+        if (!gate.allowed(actor, "product.read", actor.tenantId, 0, 0)) throw Gate.forbidden();
+        return actor.tenantId;
     }
 
     private Map<String, Object> product(long tenant, long id) {
@@ -157,20 +159,87 @@ public class Enterprise {
         return product(reader(), id);
     }
 
+    private Account productWriter() {
+        long tenant = locked("ADMIN", "EDITOR", "VIEWER");
+        Account actor = gate.require("product.write");
+        if (!gate.allowed(actor, "product.write", tenant, 0, 0)) throw Gate.forbidden();
+        store.one("SELECT id FROM tenant WHERE id=? AND kind='MAKER'", tenant);
+        return actor;
+    }
+
+    private long insertProduct(Account actor, Item item) {
+        return store.insert(
+            "INSERT INTO product(tenant_id,name,sku) VALUES(?,?,?)",
+            actor.tenantId, item.name.trim(), item.sku.trim()
+        );
+    }
+
     @PostMapping("/products")
     @Transactional
     public Map<String, Long> addProduct(@Valid @RequestBody Item item) {
-        long tenant = locked("ADMIN", "EDITOR", "VIEWER");
-        gate.require("product.write");
-        return Map.of(
-            "id",
-            store.insert(
-                "INSERT INTO product(tenant_id,name,sku) VALUES(?,?,?)",
-                tenant,
-                item.name.trim(),
-                item.sku.trim()
-            )
-        );
+        Account actor = productWriter();
+        long id = insertProduct(actor, item);
+        gate.audit(actor, actor.tenantId, "新建产品", item.sku.trim() + " · " + item.name.trim(), "成功");
+        return Map.of("id", id);
+    }
+
+    record ImportProducts(@NotEmpty @Size(max = 500) List<@NotNull @Valid Item> rows) {}
+
+    @PostMapping("/products/import")
+    @Transactional
+    public Map<String, Integer> importProducts(@Valid @RequestBody ImportProducts input) {
+        Account actor = productWriter();
+        int row = 1;
+        for (Item item : input.rows) {
+            row++;
+            try {
+                insertProduct(actor, item);
+            } catch (org.springframework.dao.DuplicateKeyException ex) {
+                throw Failure.conflict("第 " + row + " 行产品编号已存在，整批未导入");
+            }
+        }
+        gate.audit(actor, actor.tenantId, "导入产品", "产品档案", input.rows.size() + " 条");
+        return Map.of("imported", input.rows.size());
+    }
+
+    private boolean referenced(long tenant, long id) {
+        return Boolean.TRUE.equals(db.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM qr_code WHERE tenant_id=? AND product_id=?)
+              OR EXISTS(SELECT 1 FROM production_batch WHERE tenant_id=? AND product_id=?)
+              OR EXISTS(SELECT 1 FROM print_product WHERE tenant_id=? AND product_id=?)
+              OR EXISTS(SELECT 1 FROM page_version WHERE tenant_id=? AND scope_type='PRODUCT' AND target=?)
+              OR EXISTS(SELECT 1 FROM campaign WHERE tenant_id=? AND product_id=?)
+              OR EXISTS(SELECT 1 FROM flow_policy WHERE maker_id=? AND product_id=?)
+            """, Boolean.class, tenant,id,tenant,id,tenant,id,tenant,Long.toString(id),tenant,id,tenant,id));
+    }
+
+    @PutMapping("/products/{id}")
+    @Transactional
+    public void editProduct(@PathVariable long id, @Valid @RequestBody Item item) {
+        Account actor = productWriter();
+        long tenant = actor.tenantId;
+        var old = product(tenant, id);
+        if (!item.sku.trim().equals(old.get("sku")) && referenced(tenant,id))
+            throw Failure.conflict("该产品已关联业务记录，只能修改名称");
+        db.update("UPDATE product SET name=?,sku=? WHERE tenant_id=? AND id=?",
+            item.name.trim(), item.sku.trim(), tenant, id);
+        gate.audit(actor, tenant, "修改产品", old.get("sku") + " → " + item.sku.trim(), "成功");
+    }
+
+    @DeleteMapping("/products/{id}")
+    @Transactional
+    public void deleteProduct(@PathVariable long id) {
+        Account actor = productWriter();
+        if (!"ADMIN".equals(actor.role)) throw Gate.forbidden();
+        long tenant = actor.tenantId;
+        var old = product(tenant, id);
+        if (referenced(tenant, id)) throw Failure.conflict("已关联二维码、生产或营销记录的产品不能删除");
+        try {
+            db.update("DELETE FROM product WHERE tenant_id=? AND id=?", tenant, id);
+        } catch (org.springframework.dao.DataIntegrityViolationException e) {
+            throw Failure.conflict("产品已有业务记录，不能删除");
+        }
+        gate.audit(actor, tenant, "删除产品", old.get("sku") + " · " + old.get("name"), "成功");
     }
 
     @GetMapping("/products/{id}/codes")
@@ -187,8 +256,7 @@ public class Enterprise {
     @PostMapping("/products/{id}/codes")
     @Transactional
     public Map<String, Object> issue(@PathVariable long id) {
-        long tenant = locked("ADMIN", "EDITOR", "VIEWER");
-        gate.require("product.write");
+        long tenant = productWriter().tenantId;
         product(tenant, id);
         quotas.check(tenant, Quotas.QR);
         String token =

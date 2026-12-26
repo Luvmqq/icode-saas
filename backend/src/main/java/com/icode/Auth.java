@@ -70,7 +70,7 @@ class Security {
                         );
                         res.setStatus(204);
                     })
-                    .failureHandler((req, res, e) -> error(res, 401, "账号或密码错误，或账号已停用"))
+                    .failureHandler((req, res, e) -> error(res, 401, "登录失败，请核对账号和密码后重试"))
             )
             .logout(l -> l.logoutUrl("/api/auth/logout").logoutSuccessHandler((req, res, a) -> res.setStatus(204)))
             .exceptionHandling(e ->

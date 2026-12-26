@@ -454,7 +454,7 @@ option {
   grid-template-columns: 1.7fr repeat(5, 1fr) 72px;
 }
 .products .tr {
-  grid-template-columns: 1.9fr 1.2fr 1fr 1fr 112px;
+  grid-template-columns: minmax(0,1.9fr) minmax(0,1.2fr) 1fr 1fr 174px;
 }
 .tr:not(.th):hover {
   background: color-mix(in srgb, var(--side) 64%, transparent);
@@ -961,3 +961,5 @@ dialog form > .error {
     animation: none !important;
   }
 }
+
+@media(max-width:720px){.products .tr .actions{grid-column:1 / -1;grid-row:auto;flex-wrap:wrap;justify-self:stretch;gap:8px}}

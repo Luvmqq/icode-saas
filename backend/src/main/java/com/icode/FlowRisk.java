@@ -288,6 +288,7 @@ class FlowRisk extends FlowBase {
         long t = a.tenantId;
         allow(APPROVE, t, 0, 0);
         store.lockTenant(t);
+        if (!"MAKER".equals(store.one("SELECT kind FROM tenant WHERE id=?", t).get("kind"))) deny();
         check(partner(t, in.dealerId, true), "该经销商未合作");
         if (in.productId != 0) store.one("SELECT id FROM product WHERE tenant_id=? AND id=?", t, in.productId);
         db.update(

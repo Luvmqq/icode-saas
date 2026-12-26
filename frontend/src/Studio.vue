@@ -160,14 +160,15 @@ function upload(e: Event) {
     f = input.files?.[0],
     dest = card.value
   if (!f) return
+  input.value = ''
   if (f.size > 500000 || !['image/png', 'image/jpeg', 'image/webp'].includes(f.type)) {
     error.value = '图片支持 JPG、PNG 或 WebP，单张不超过 500 KB'
     return
   }
+  error.value = ''
   const reader = new FileReader()
   reader.onload = () => (dest.image = String(reader.result))
   reader.readAsDataURL(f)
-  input.value = ''
 }
 function selectScope() {
   const first = info.value.batches.find((b: Row) => b.token)
@@ -250,8 +251,8 @@ onBeforeUnmount(() => sort?.destroy())
             <div>
               #{{ v.id }} · {{ labels[v.state] }}<small>{{ beijing(v.created_at) }}</small>
             </div>
-            <button @click="run(() => use(v.id))">载入</button
-            ><button class="link" v-if="edit" @click="activate(v)">
+            <button :disabled="busy" @click="run(() => use(v.id))">载入</button
+            ><button class="link" :disabled="busy" v-if="edit" @click="activate(v)">
               {{ v.state === 'LIVE' ? '撤下' : v.state === 'HISTORY' ? '回滚' : '发布' }}
             </button>
           </div>
@@ -263,6 +264,7 @@ onBeforeUnmount(() => sort?.destroy())
       </div>
       <div class="frame" ref="canvas" @dragover.prevent @drop.prevent="drop">
         <Phone
+          preview
           :design="design"
           :picked="picked"
           :editor="edit && !preview"
@@ -303,8 +305,15 @@ onBeforeUnmount(() => sort?.destroy())
           </div>
           <small>JPG、PNG 或 WebP，单张不超过 500 KB</small>
           <div class="pi-row">
-            <button aria-label="上移" @click="move(picked, picked - 1)"><ArrowUp /></button
-            ><button aria-label="下移" @click="move(picked, picked + 1)"><ArrowDown /></button>
+            <button aria-label="上移" :disabled="picked === 0" @click="move(picked, picked - 1)">
+              <ArrowUp /></button
+            ><button
+              aria-label="下移"
+              :disabled="picked === design.cards.length - 1"
+              @click="move(picked, picked + 1)"
+            >
+              <ArrowDown />
+            </button>
             <button class="danger" v-if="design.cards.length > 1" @click="remove"><Trash2 />删除</button>
           </div>
         </div>

@@ -138,7 +138,9 @@ export const catalog = [
   entry('个人中心', 'profile', '我的账号', ''),
 ]
 export function visible() {
-  const u = me.value!
+  const u = me.value
+  // Session may clear while the workspace is still rendering during a redirect.
+  if (!u) return []
   return catalog
     .filter(
       (e) =>

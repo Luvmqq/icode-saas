@@ -330,7 +330,7 @@ async function load(restore = false) {
       warnings.value = data.warnings
     }
     if (p === 'tracking' && !term.value) {
-      const recent = await get('/stock')
+      const recent = await get('/stock?recent=true')
       if (version !== id) return
       items.value = recent
     }
@@ -945,7 +945,7 @@ function recall(id: number) {
           <button @click="detail(item)">
             {{ page === 'receiving' && item.TRANSIT && write && item.canReceive !== false ? '验收' : '明细' }}
           </button>
-          <template v-if="page === 'shipping' && item.HELD && write">
+          <template v-if="page === 'shipping' && item.HELD && write && item.canRelease !== false">
             <button @click="send('/shipments/' + item.id + '/release', {}, '已发货')">放行</button>
             <button @click="send('/shipments/' + item.id + '/cancel', {}, '已撤销')">撤销</button>
           </template>
@@ -978,8 +978,11 @@ function recall(id: number) {
           >
         </template>
         <template #tools="{ item }"
-          ><button v-if="write && actions(item).length" @click="choose(item)">处理</button
-          ><small v-else>{{ item.state === 'OPEN' ? '待对方处理' : '已办结' }}</small></template
+          ><button v-if="write && item.canProcess !== false && actions(item).length" @click="choose(item)">
+            处理</button
+          ><small v-else>{{
+            item.state === 'OPEN' ? (actions(item).length ? '只读' : '待对方处理') : '已办结'
+          }}</small></template
         >
       </Grid>
     </template>
@@ -1155,7 +1158,7 @@ function recall(id: number) {
     <template v-if="page === 'regions'">
       <form
         class="f-board"
-        v-if="approve && customers.length"
+        v-if="approve && ctx.tenant.kind === 'MAKER' && customers.length"
         @submit.prevent="
           send(
             '/policies',

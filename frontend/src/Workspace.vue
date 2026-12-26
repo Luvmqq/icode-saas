@@ -36,6 +36,7 @@ import {
 import { api, me, roles, labels, notify, type Subscription, type Row, type User } from './api'
 import Activation from './Activation.vue'
 import Transfer from './Transfer.vue'
+import ProductTransfer from './ProductTransfer.vue'
 import Logo from './Logo.vue'
 import QuotaView from './QuotaView.vue'
 
@@ -216,6 +217,7 @@ const headings: Row = {
   access: '管理权限',
   codes: '产品详情',
   void: '作废二维码',
+  removeProduct: '删除产品',
 }
 const heading = computed(() =>
   mode.value === 'new'
@@ -223,7 +225,9 @@ const heading = computed(() =>
     : mode.value === 'edit'
       ? page === 'plans'
         ? '编辑套餐'
-        : '编辑企业'
+        : page === 'products'
+          ? '编辑产品'
+          : '编辑企业'
       : headings[mode.value],
 )
 const date = (s: string) => beijing(s).slice(0, 10)
@@ -235,6 +239,10 @@ async function logout() {
   } catch (e) {
     error.value = (e as Error).message
   }
+}
+function reloadProducts() {
+  query.value = ''
+  return load()
 }
 async function load() {
   if (component) {
@@ -382,8 +390,20 @@ async function save() {
           return
         }
       }
+    } else if (mode.value === 'removeProduct') {
+      await api(path + '/' + id, 'DELETE')
+      message = '已删除产品'
+    } else if (mode.value === 'edit') {
+      await api(path + '/' + id, 'PUT', { name: f.name, sku: f.sku })
+      if (
+        query.value &&
+        ![f.name, f.sku].some((v) => v.toLowerCase().includes(query.value.trim().toLowerCase()))
+      )
+        query.value = ''
+      message = '已更新产品'
     } else if (create) {
       await api(path, 'POST', { name: f.name, sku: f.sku })
+      query.value = ''
       message = '已创建产品'
     } else {
       if (mode.value === 'void') await api('/codes/' + codeToVoid.value.id + '/void', 'POST')
@@ -482,6 +502,11 @@ async function save() {
         <p v-if="description" class="sub">{{ description }}</p>
         <div v-if="component" class="module"><component :is="component" :page="page" :key="refresh" /></div>
         <template v-else>
+          <ProductTransfer
+            v-if="page === 'products'"
+            :rows="list"
+            @done="reloadProducts"
+          />
           <Transfer v-if="page === 'members' && admin" />
           <div class="quick" v-if="page === 'products' && can('print.read')">
             <RouterLink to="/app/print-batches">生产批次 <ArrowUpRight /></RouterLink
@@ -607,8 +632,22 @@ async function save() {
                       <component :is="i.used ? Archive : Trash2" />
                     </button>
                   </template>
+                  <template v-if="page === 'products' && !readOnly">
+                    <button class="icon" title="编辑产品" aria-label="编辑产品" @click="open('edit', i)">
+                      <Pencil />
+                    </button>
+                    <button
+                      v-if="admin"
+                      class="icon"
+                      title="删除产品"
+                      aria-label="删除产品"
+                      @click="open('removeProduct', i)"
+                    >
+                      <Trash2 />
+                    </button>
+                  </template>
                   <button
-                    v-else
+                    v-if="page !== 'plans'"
                     class="link"
                     @click="open(page === 'products' ? 'codes' : page === 'tenants' ? 'info' : 'access', i)"
                   >
@@ -680,6 +719,10 @@ async function save() {
               </p>
             </template>
             <p v-if="!targets.length">请先创建在售套餐。</p>
+          </template>
+          <template v-else-if="mode === 'removeProduct'">
+            <h3>确认删除「{{ selected.name }}」？</h3>
+            <p>{{ selected.sku }} · 仅未关联业务记录的产品可以删除，删除后无法恢复。</p>
           </template>
           <template v-else-if="mode === 'retire'">
             <h3>{{ form.used ? '停售' : '删除' }}「{{ form.name }}」？</h3>
@@ -836,7 +879,10 @@ async function save() {
                 {{ quota('EMPLOYEE_SEAT')?.used }} / {{ quota('EMPLOYEE_SEAT')?.cap }} 席
               </p>
             </template>
-            <label v-if="page === 'plans' || mode === 'edit' || mode === 'access'" class="checkbox">
+            <label
+              v-if="page === 'plans' || (mode === 'edit' && page === 'tenants') || mode === 'access'"
+              class="checkbox"
+            >
               <input v-model="form.active" type="checkbox" />{{
                 page === 'plans' ? '上架销售' : page === 'tenants' ? '启用企业服务' : '启用账号'
               }}
@@ -858,7 +904,7 @@ async function save() {
           <button
             v-else-if="mode !== 'codes' || !readOnly"
             class="primary"
-            :class="{ destructive: ['retire', 'void'].includes(mode) }"
+            :class="{ destructive: ['retire', 'void', 'removeProduct'].includes(mode) }"
             :disabled="busy || (mode === 'change' && (!chosen || !current))"
           >
             <component :is="mode === 'codes' ? Plus : Check" />
@@ -867,17 +913,19 @@ async function save() {
                 ? '处理中…'
                 : mode === 'codes'
                   ? '生成二维码'
-                  : mode === 'retire'
-                    ? form.used
-                      ? '确认停售'
-                      : '确认删除'
-                    : mode === 'void'
-                      ? '确认作废'
-                      : mode === 'new'
-                        ? createLabel
-                        : mode === 'change'
-                          ? '确认变更'
-                          : '保存'
+                  : mode === 'removeProduct'
+                    ? '确认删除'
+                    : mode === 'retire'
+                      ? form.used
+                        ? '确认停售'
+                        : '确认删除'
+                      : mode === 'void'
+                        ? '确认作废'
+                        : mode === 'new'
+                          ? createLabel
+                          : mode === 'change'
+                            ? '确认变更'
+                            : '保存'
             }}
           </button>
         </div>

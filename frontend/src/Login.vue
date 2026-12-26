@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { start } from './menu'
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { api, roles, me, type User } from './api'
 import Logo from './Logo.vue'
 import { Eye, EyeOff, ArrowRight, ChevronDown } from '@lucide/vue'
 const router = useRouter()
-const localDemo = import.meta.env.VITE_DEMO_USERS !== 'false'
+const route = useRoute()
+const demoMode = import.meta.env.VITE_DEMO_USERS
+const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
+const localDemo = loopback && demoMode !== 'false' && demoMode !== 'select'
+const showDemos = localDemo || demoMode === 'select'
+const secretInput = ref<HTMLInputElement>()
 const user = ref(''),
   password = ref(''),
   show = ref(false),
@@ -31,9 +36,13 @@ const demos = [
 ]
 function fill(name: string) {
   user.value = name
-  password.value = localDemo ? 'iCode2026!' : ''
+  password.value = localDemo ? import.meta.env.VITE_LOCAL_DEMO_DEFAULT : ''
+  show.value = false
+  if (!password.value) secretInput.value?.focus()
   error.value = ''
 }
+if (showDemos && typeof route.query.demo === 'string' && demos.some(([n]) => n === route.query.demo))
+  fill(route.query.demo)
 document.title = '登录 · iCode'
 async function login() {
   if (busy.value) return
@@ -63,10 +72,11 @@ async function login() {
         >密码<span class="pass"
           ><input
             required
+            ref="secretInput"
             v-model="password"
             autocomplete="current-password"
             :type="show ? 'text' : 'password'"
-            placeholder="输入密码"
+            :placeholder="showDemos && !localDemo ? '输入该账号的专属密码' : '输入密码'"
           />
           <button
             type="button"
@@ -79,14 +89,16 @@ async function login() {
       ></label>
       <p class="error" role="alert" v-if="error">{{ error }}</p>
       <button class="primary submit" :disabled="busy">{{ busy ? '登录中…' : '继续' }}<ArrowRight /></button>
-      <details v-if="localDemo" open class="demos">
+      <details v-if="showDemos" open class="demos">
         <summary>选择演示账号<ChevronDown /></summary>
+        <p v-if="!localDemo" class="demo-hint">选择账号后，请输入演示账号清单中对应的专属密码。</p>
         <div>
           <button
             type="button"
             v-for="[name, role, company] in demos"
             :key="name"
             @click="fill(name)"
+            :aria-pressed="user === name"
             :class="{ picked: user === name }"
           >
             {{ company }} · {{ roles[role] || role }}
@@ -97,3 +109,13 @@ async function login() {
     <footer><RouterLink to="/check">查询产品编号</RouterLink></footer>
   </div>
 </template>
+<style scoped>
+.demo-hint {
+  color: var(--muted);
+  line-height: 1.65;
+  margin: 12px 0 0;
+}
+.demos .picked {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+</style>

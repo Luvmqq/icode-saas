@@ -241,38 +241,54 @@ class Flow extends FlowBase {
         @RequestParam(defaultValue = "") String q,
         @RequestParam(defaultValue = "0") long warehouse,
         @RequestParam(defaultValue = "") String state,
-        @RequestParam(defaultValue = "0") long after
+        @RequestParam(defaultValue = "0") long after,
+        @RequestParam(defaultValue = "false") boolean recent
     ) {
         Account a = actor(READ);
         String query = "%" + code(q) + "%";
-        var rows = db.queryForList(
-            """
-            SELECT s.*,i.serial,p.name,b.batch_no,t.name manufacturer,w.name location,u.token,c.token carton,j.token pallet,
-              EXISTS(SELECT 1 FROM flow_recall r WHERE r.batch_id=b.id AND r.active=1) recalled
-            FROM flow_stock s JOIN item i ON i.id=s.item_id JOIN product p ON p.id=i.product_id
-            JOIN production_batch b ON b.id=i.batch_id JOIN tenant t ON t.id=s.maker_id JOIN flow_warehouse w ON w.id=s.warehouse_id
-            JOIN print_label u ON u.item_id=i.id AND u.status='ACTIVE'
-            LEFT JOIN print_label c ON c.container_id=s.carton_id AND c.status='ACTIVE'
-            LEFT JOIN print_label j ON j.container_id=s.pallet_id AND j.status='ACTIVE'
-            WHERE s.holder_id=? AND s.item_id>? AND (?=0 OR s.warehouse_id=?) AND (?='' OR s.state=?)
-              AND (?='%%' OR i.serial LIKE ? OR p.name LIKE ? OR b.batch_no LIKE ? OR u.token LIKE ? OR c.token LIKE ? OR j.token LIKE ?)
-            ORDER BY s.item_id LIMIT 500
-            """,
-            a.tenantId,
-            after,
-            warehouse,
-            warehouse,
-            state,
-            state,
-            query,
-            query,
-            query,
-            query,
-            query,
-            query,
-            query
-        );
-        rows.removeIf(s -> !gate.allowed(a, READ, n(s, "maker_id"), n(s, "warehouse_id"), scopeShop(s, "shop_id")));
+        var rows = new ArrayList<Map<String, Object>>();
+        long cursor = recent ? Long.MAX_VALUE : after;
+        // A restricted role may only see a few items in each raw page. Advance over
+        // invisible items until the visible page is full or the warehouse is exhausted.
+        while (rows.size() < 500) {
+            var page = db.queryForList(
+                """
+                SELECT s.*,i.serial,p.name,b.batch_no,t.name manufacturer,w.name location,u.token,c.token carton,j.token pallet,
+                  EXISTS(SELECT 1 FROM flow_recall r WHERE r.batch_id=b.id AND r.active=1) recalled
+                FROM flow_stock s JOIN item i ON i.id=s.item_id JOIN product p ON p.id=i.product_id
+                JOIN production_batch b ON b.id=i.batch_id JOIN tenant t ON t.id=s.maker_id JOIN flow_warehouse w ON w.id=s.warehouse_id
+                JOIN print_label u ON u.item_id=i.id AND u.status='ACTIVE'
+                LEFT JOIN print_label c ON c.container_id=s.carton_id AND c.status='ACTIVE'
+                LEFT JOIN print_label j ON j.container_id=s.pallet_id AND j.status='ACTIVE'
+                WHERE s.holder_id=? AND s.item_id%s? AND (?=0 OR s.warehouse_id=?) AND (?='' OR s.state=?)
+                  AND (?='%%%%' OR i.serial LIKE ? OR p.name LIKE ? OR b.batch_no LIKE ? OR u.token LIKE ? OR c.token LIKE ? OR j.token LIKE ?)
+                ORDER BY s.item_id %s LIMIT 500
+                """.formatted(recent ? "<" : ">", recent ? "DESC" : "ASC"),
+                a.tenantId,
+                cursor,
+                warehouse,
+                warehouse,
+                state,
+                state,
+                query,
+                query,
+                query,
+                query,
+                query,
+                query,
+                query
+            );
+            for (var row : page) {
+                cursor = n(row, "item_id");
+                if (
+                    !gate.allowed(a, READ, n(row, "maker_id"), n(row, "warehouse_id"), scopeShop(row, "shop_id"))
+                ) continue;
+                rows.add(row);
+                if (rows.size() == 500) break;
+            }
+            if (page.size() < 500) break;
+        }
+        if (recent) Collections.reverse(rows);
         for (var row : rows)
             row.put(
                 "writable",

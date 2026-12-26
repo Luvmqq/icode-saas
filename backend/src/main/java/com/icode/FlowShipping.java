@@ -38,6 +38,7 @@ class FlowShipping extends FlowBase {
         );
         var records = new LinkedHashMap<Long, Map<String, Object>>();
         var restricted = new HashSet<Long>();
+        var cannotRelease = new HashSet<Long>();
         for (var r : rows) {
             boolean receive = "TRANSIT".equals(r.get("line_state")) && inbound;
             boolean visibleLine = visible(a, r, READ);
@@ -46,6 +47,12 @@ class FlowShipping extends FlowBase {
                 n(r, "receiver_id") == a.tenantId &&
                 gate.allowed(a, WRITE, n(r, "maker_id"), n(r, "destination_id"), scopeShop(r, "to_shop"));
             if (receive && !writable) restricted.add(n(r, "id"));
+            if (
+                !inbound &&
+                "HELD".equals(r.get("line_state")) &&
+                (!visibleLine ||
+                    !gate.allowed(a, WRITE, n(r, "maker_id"), n(r, "warehouse_id"), scopeShop(r, "from_shop")))
+            ) cannotRelease.add(n(r, "id"));
             if (!visibleLine) continue;
             var rec = records.computeIfAbsent(n(r, "id"), id -> new LinkedHashMap<>(r));
             if (receive && writable) rec.put("canReceive", true);
@@ -65,6 +72,7 @@ class FlowShipping extends FlowBase {
                             ? "EXCEPTION"
                             : "DONE";
             r.put("state", state);
+            if (!inbound && "HELD".equals(state)) r.put("canRelease", !cannotRelease.contains(n(r, "id")));
             if (inbound) {
                 r.putIfAbsent("canReceive", false);
                 r.put("scanRequired", restricted.contains(n(r, "id")));
@@ -387,7 +395,8 @@ class FlowShipping extends FlowBase {
             "SELECT " +
                 SCOPE +
                 """
-                e.*,l.maker_id,m.name manufacturer,p.name,i.serial,src.name sender,dst.name receiver,h.holder_id
+                e.*,l.maker_id,m.name manufacturer,p.name,i.serial,src.name sender,dst.name receiver,h.holder_id,
+                h.warehouse_id AS case_warehouse,h.shop_id AS case_shop
                 """ +
                 MANIFEST +
                 """
@@ -398,6 +407,18 @@ class FlowShipping extends FlowBase {
             a.tenantId
         );
         rows.removeIf(r -> !visible(a, r, READ));
+        for (var row : rows) {
+            boolean check = "CHECK".equals(row.get("kind"));
+            boolean sender = n(row, "sender_id") == a.tenantId;
+            long wh = check ? n(row, "case_warehouse") : n(row, sender ? "warehouse_id" : "destination_id");
+            long shop = scopeShop(row, check ? "case_shop" : sender ? "from_shop" : "to_shop");
+            row.put(
+                "canProcess",
+                (!check || n(row, "holder_id") == a.tenantId) && gate.allowed(a, WRITE, n(row, "maker_id"), wh, shop)
+            );
+            row.remove("case_warehouse");
+            row.remove("case_shop");
+        }
         return rows;
     }
 
